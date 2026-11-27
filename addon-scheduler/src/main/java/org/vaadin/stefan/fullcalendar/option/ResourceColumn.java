@@ -108,7 +108,7 @@ public class ResourceColumn extends AbstractResourceColumn<ResourceColumn> {
      * @return this column
      */
     public ResourceColumn withCellDidMount(JsCallback callback) {
-        this.cellDidMount = callback;
+        this.cellDidMount = JsCallback.forProperty(callback, "cellDidMount");
         return this;
     }
 
@@ -129,7 +129,7 @@ public class ResourceColumn extends AbstractResourceColumn<ResourceColumn> {
      * @return this column
      */
     public ResourceColumn withCellWillUnmount(JsCallback callback) {
-        this.cellWillUnmount = callback;
+        this.cellWillUnmount = JsCallback.forProperty(callback, "cellWillUnmount");
         return this;
     }
 

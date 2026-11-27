@@ -23,5 +23,7 @@ test.describe('Native Entry Event Listener', () => {
         await entry.click();
 
         await expect(page.locator('#click-count')).toHaveText('1');
+        // the listener can read the info of the mount
+        await expect(page.locator('#clicked-title')).toHaveText('Click Me');
     });
 });

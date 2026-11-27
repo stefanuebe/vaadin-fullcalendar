@@ -65,6 +65,9 @@ public abstract class AbstractOptions implements Serializable {
             // the server converts entry times with the field, so the client must not show another zone
             throw new IllegalArgumentException("Set the time zone with options().setTimeZone(Timezone), not as a raw option");
         }
+        if (value instanceof JsCallback callback) {
+            value = JsCallback.forProperty(callback, option);
+        }
         JsonNode json = value == null ? null : toJson(value);
         if (json == null || json.isNull()) {
             rawOptions().remove(option);

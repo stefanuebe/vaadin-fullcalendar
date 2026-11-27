@@ -245,7 +245,7 @@ public abstract class AbstractResourceColumn<S extends AbstractResourceColumn<S>
      * @return this column
      */
     public S withHeaderDidMount(JsCallback callback) {
-        this.headerDidMount = callback;
+        this.headerDidMount = JsCallback.forProperty(callback, "headerDidMount");
         return self();
     }
 
@@ -266,7 +266,7 @@ public abstract class AbstractResourceColumn<S extends AbstractResourceColumn<S>
      * @return this column
      */
     public S withHeaderWillUnmount(JsCallback callback) {
-        this.headerWillUnmount = callback;
+        this.headerWillUnmount = JsCallback.forProperty(callback, "headerWillUnmount");
         return self();
     }
 

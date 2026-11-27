@@ -29,10 +29,10 @@ public class OptionSyncHookTest extends BrowserlessTest {
         return (ObjectNode) calendar.getElement().getPropertyRaw("initialOptions");
     }
 
-    /** The eventDidMount function the client gets first, or null when it gets none. */
-    private static String entryDidMountOf(ObjectNode options) {
+    /** The eventDidMount value the client composes its function from, or null when it gets none. */
+    private static JsonNode entryDidMountOf(ObjectNode options) {
         JsonNode marker = options.get("eventDidMount");
-        return marker == null ? null : marker.get("__jsCallback").asString();
+        return marker == null ? null : marker.get(FullCalendar.ENTRY_DID_MOUNT_MARKER_KEY);
     }
 
     private static void attach(FullCalendar calendar) {
@@ -61,18 +61,18 @@ public class OptionSyncHookTest extends BrowserlessTest {
         calendar.options().setEntryDidMount(JsCallback.of(USER_CALLBACK));
         calendar.addEntryNativeEventListener("click", "e => console.log(e)");
 
-        String merged = entryDidMountOf(initialOptions(calendar));
+        JsonNode composed = entryDidMountOf(initialOptions(calendar));
 
-        assertTrue(merged.contains("info.el.title = 'user';"), merged);
-        assertTrue(merged.contains("'entry-' + arguments[0].event.id"), merged);
-        assertTrue(merged.contains("addEventListener('click', e => console.log(e))"), merged);
+        assertEquals(JsCallback.of(USER_CALLBACK).toMarkerJson(), composed.get("user"));
+        assertTrue(composed.get("autoId").asBoolean());
+        assertEquals(JsCallback.of("e => console.log(e)").toMarkerJson(), composed.get("listeners").get("click"));
     }
 
     @Test
     void withoutCallback_theEntryIdIsSentByDefault() {
         FullCalendar calendar = new FullCalendar();
 
-        assertTrue(entryDidMountOf(initialOptions(calendar)).contains("'entry-' + arguments[0].event.id"));
+        assertTrue(entryDidMountOf(initialOptions(calendar)).get("autoId").asBoolean());
     }
 
     @Test
@@ -93,7 +93,7 @@ public class OptionSyncHookTest extends BrowserlessTest {
 
         List<ObjectNode> changes = optionChanges(calls);
         assertEquals(1, changes.size());
-        assertTrue(entryDidMountOf(changes.getFirst()).contains("addEventListener('click'"));
+        assertTrue(entryDidMountOf(changes.getFirst()).get("listeners").has("click"));
         assertTrue(calls.stream().noneMatch(call -> ClientCalls.calls(call, "setOption")),
                 "no separate call for eventDidMount");
     }
@@ -126,7 +126,7 @@ public class OptionSyncHookTest extends BrowserlessTest {
 
         List<ObjectNode> changes = optionChanges(respond());
         assertEquals(1, changes.size());
-        assertTrue(entryDidMountOf(changes.getFirst()).contains("addEventListener('click'"),
+        assertTrue(entryDidMountOf(changes.getFirst()).get("listeners").has("click"),
                 "removing the raw option brings the merged callback back");
     }
 

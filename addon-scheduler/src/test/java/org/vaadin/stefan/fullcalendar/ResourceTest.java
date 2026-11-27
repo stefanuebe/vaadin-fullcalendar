@@ -1,6 +1,11 @@
 package org.vaadin.stefan.fullcalendar;
 
+import com.vaadin.flow.dom.JsFunction;
+import com.vaadin.flow.js.JsDefinition;
+import com.vaadin.flow.js.JsExpression;
+import com.vaadin.flow.js.JsSnippets;
 import org.vaadin.stefan.fullcalendar.option.JsCallback;
+import org.vaadin.stefan.fullcalendar.option.ResourceColumn;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.vaadin.stefan.fullcalendar.dataprovider.InMemoryEntryProvider;
@@ -19,6 +24,43 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 public class ResourceTest {
+
+    /** Named like the properties of the scheduler setters that take a callback. */
+    @JsDefinition
+    public interface SchedulerSetterSnippets extends JsSnippets {
+        @JsExpression("return function() { return true; };")
+        JsFunction entryAllow();
+
+        @JsExpression("return function() { };")
+        JsFunction cellDidMount();
+
+        @JsExpression("return function() { };")
+        JsFunction cellWillUnmount();
+
+        @JsExpression("return function() { };")
+        JsFunction headerDidMount();
+
+        @JsExpression("return function() { };")
+        JsFunction headerWillUnmount();
+    }
+
+    @Test
+    void ofClass_schedulerSetters_takeTheMethodNamedLikeTheirProperty() {
+        JsCallback callback = JsCallback.of(SchedulerSetterSnippets.class);
+        SchedulerSetterSnippets snippets = JsSnippets.of(SchedulerSetterSnippets.class);
+
+        Resource resource = new Resource();
+        resource.setEntryAllow(callback);
+        Assertions.assertEquals(JsCallback.of(snippets.entryAllow()), resource.getEntryAllow());
+
+        var column = new ResourceColumn("field")
+                .withCellDidMount(callback).withCellWillUnmount(callback)
+                .withHeaderDidMount(callback).withHeaderWillUnmount(callback);
+        Assertions.assertEquals(JsCallback.of(snippets.cellDidMount()), column.getCellDidMount());
+        Assertions.assertEquals(JsCallback.of(snippets.cellWillUnmount()), column.getCellWillUnmount());
+        Assertions.assertEquals(JsCallback.of(snippets.headerDidMount()), column.getHeaderDidMount());
+        Assertions.assertEquals(JsCallback.of(snippets.headerWillUnmount()), column.getHeaderWillUnmount());
+    }
 
     public static final String DEFAULT_STRING = "test";
     public static final String DEFAULT_ID = DEFAULT_STRING + 1;

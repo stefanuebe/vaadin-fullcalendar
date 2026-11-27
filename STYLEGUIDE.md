@@ -236,7 +236,10 @@ against the Vaadin MCP before rolling your own.
 - The client part is a light-DOM web component in TypeScript, loaded with
   `@JsModule`. FullCalendar packages are declared with `@NpmPackage`, and their
   version comes from the client version constant in `FullCalendar`, never a literal.
-- Server-defined JS callbacks are evaluated with `new Function()` on purpose.
+- A string `JsCallback` is compiled with `new Function()` on purpose, which needs
+  `unsafe-eval`. The add-on's own client code compiles no strings, so it runs under
+  a strict Content Security Policy. Snippet callbacks come from Flow's snippet
+  registry, see ADR 0005.
 - The add-on must stay Java-`Serializable`. Mark genuinely transient fields
   `transient` (see `SerializationTest`).
 

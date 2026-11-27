@@ -265,24 +265,7 @@ The TypeScript side needs the following new functionality:
 
 1. **Hidden container**: Created as `<div style="display:none" data-fc-component-container>` inside the calendar element. The attribute is scoped per calendar instance (no ID needed — `cellDidMount` traverses up from `info.el` to find its own calendar's container).
 
-2. **cellDidMount generation**: For each `ComponentResourceColumn`, auto-generate a `cellDidMount` JS callback. The column key is baked into the generated function string at generation time (server-controlled, safe). Resource IDs are escaped with `CSS.escape()` to prevent selector injection:
-   ```javascript
-   function(info) {
-     var calendarEl = info.el.closest('vaadin-full-calendar-scheduler');
-     if (!calendarEl) return;
-     var container = calendarEl.querySelector('[data-fc-component-container]');
-     if (!container) return;
-     var resourceId = CSS.escape(info.resource.id);
-     var columnKey = 'deadline'; // baked in at generation time, not dynamic
-     var component = container.querySelector(
-       '[data-rc-resource-id="' + resourceId + '"][data-rc-column-key="' + columnKey + '"]'
-     );
-     if (component) {
-       info.el.appendChild(component);
-       component.style.display = '';
-     }
-   }
-   ```
+2. **cellDidMount generation**: For each `ComponentResourceColumn`, the cell callbacks (`cellContent`, `cellDidMount`, `cellWillUnmount`) are snippets of the add-on (`ComponentResourceColumnSnippets`), so they work under a strict Content Security Policy. The column key is their parameter `$0`. Resource IDs are escaped with `CSS.escape()` to prevent selector injection. `cellDidMount` searches the calendar element for the component with the resource id and column key and moves it into the cell cushion; `cellWillUnmount` parks it in the hidden container again.
 
 3. **cellWillUnmount generation**: Move element back. Uses the same escaped resource ID pattern:
    ```javascript
@@ -409,7 +392,7 @@ The TypeScript side needs the following new functionality:
 - **Overlay positioning**: Vaadin 25 uses the native Popover API (`popover="manual"`, top layer rendering). CSS `transform` on FullCalendar ancestors does NOT affect overlay positioning. This was a concern in older Vaadin versions but is resolved.
 - **Push/WebSocket**: Pattern is transport-independent; node IDs work identically with Push.
 - **Lit component `appendChild` move**: Safe — Lit guards against full re-initialization on reconnect. `connectedCallback`/`disconnectedCallback` fire but state is preserved.
-- **`evaluateCallbacks()` in full-calendar.ts**: Correctly handles nested `__jsCallback` markers in arrays (recurses into `resourceColumns` array elements).
+- **`evaluateCallbacks()` in full-calendar.ts**: Correctly handles nested `__jsCallback` and `__jsSnippet` markers in arrays (recurses into `resourceColumns` array elements).
 
 - FullCalendar 7 replaces the content of the calendar element on its first render, which removes elements attached from the server. The scheduler client parks the component elements across that first render and puts them back afterwards.
 

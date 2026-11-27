@@ -327,47 +327,10 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
         // the cell content and its hooks move the component of the resource into the cell
         String columnKey = getField();
 
-        json.set("cellContent", JsCallback.of(
-                "function() { return { domNodes: [] } }"
-        ).toMarkerJson());
-
-        json.set("cellDidMount", JsCallback.of(
-                "function(info) {" +
-                "  var calendarEl = info.el.closest('vaadin-full-calendar-scheduler');" +
-                "  if (!calendarEl) return;" +
-                "  var resourceId = CSS.escape(info.resource.id);" +
-                // Search the entire calendar element for the component (it may be a direct
-                // child of the calendar element or parked in the hidden container)
-                "  var component = calendarEl.querySelector(" +
-                "    '[data-rc-resource-id=\"' + resourceId + '\"][data-rc-column-key=\"" + columnKey + "\"]'" +
-                "  );" +
-                "  if (component) {" +
-                // Inject into FC's cell cushion (the content area inside the cell frame)
-                // so the component sits alongside/replacing the cell text, not below the frame
-                "    var cushion = info.el.querySelector('.fc-datagrid-cell-cushion');" +
-                "    var target = cushion || info.el;" +
-                "    target.appendChild(component);" +
-                "    component.style.display = '';" +
-                "  }" +
-                "}"
-        ).toMarkerJson());
-
-        json.set("cellWillUnmount", JsCallback.of(
-                "function(info) {" +
-                "  var calendarEl = info.el.closest('vaadin-full-calendar-scheduler');" +
-                "  if (!calendarEl) return;" +
-                "  var container = calendarEl.querySelector('[data-fc-component-container]');" +
-                "  if (!container) return;" +
-                // Search within the entire cell (component may be in cushion or directly in td)
-                "  var component = info.el.querySelector(" +
-                "    '[data-rc-resource-id][data-rc-column-key=\"" + columnKey + "\"]'" +
-                "  );" +
-                "  if (component) {" +
-                "    component.style.display = 'none';" +
-                "    container.appendChild(component);" +
-                "  }" +
-                "}"
-        ).toMarkerJson());
+        ComponentResourceColumnSnippets snippets = ComponentResourceColumnSnippets.INSTANCE;
+        json.set("cellContent", JsCallback.of(snippets.cellContent()).toMarkerJson());
+        json.set("cellDidMount", JsCallback.of(snippets.cellDidMount(columnKey)).toMarkerJson());
+        json.set("cellWillUnmount", JsCallback.of(snippets.cellWillUnmount(columnKey)).toMarkerJson());
 
         return json;
     }

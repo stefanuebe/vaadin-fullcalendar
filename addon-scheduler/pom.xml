@@ -5,7 +5,7 @@
 
     <groupId>org.vaadin.stefan</groupId>
     <artifactId>fullcalendar2-scheduler</artifactId>
-    <version>8.0.2-SNAPSHOT</version>
+    <version>8.1.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
     <name>FullCalendar Scheduler for Flow</name>
@@ -38,11 +38,11 @@
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <maven.compiler.release>21</maven.compiler.release>
 
-        <vaadin.version>25.3.0</vaadin.version>
+        <vaadin.version>25.4.0-beta3</vaadin.version>
         <lombok.version>1.18.42</lombok.version>
         <junit.version>6.0.3</junit.version>
 
-        <fullcalendar.version>8.0.2-SNAPSHOT</fullcalendar.version>
+        <fullcalendar.version>8.1.0-SNAPSHOT</fullcalendar.version>
 
         <plugin.version.maven-compiler>3.14.1</plugin.version.maven-compiler>
         <plugin.version.maven-surefire>3.5.4</plugin.version.maven-surefire>
