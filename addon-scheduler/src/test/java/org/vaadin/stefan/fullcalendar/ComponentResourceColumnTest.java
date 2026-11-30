@@ -212,9 +212,22 @@ public class ComponentResourceColumnTest {
             JsCallback callback = JsCallback.fromMarkerJson(json.get(key));
             Assertions.assertTrue(callback.isSnippet(), key + " must work under a strict Content Security Policy");
         }
-        Assertions.assertEquals("[\"col\"]", json.get("cellDidMount").get("__jsSnippet").get("captures").toString());
-        Assertions.assertEquals("[\"col\"]",
-                json.get("cellWillUnmount").get("__jsSnippet").get("captures").toString());
+        assertHooksTakeTheColumnKey(json, "col");
+    }
+
+    /**
+     * The hooks are snippets with the column key as parameter. Two snippets are equal when method and parameters are,
+     * so the hooks equal those of another column with the same key and differ from those of a column with another key.
+     */
+    private static void assertHooksTakeTheColumnKey(ObjectNode json, String columnKey) {
+        ObjectNode sameKey = new ComponentResourceColumn<Span>(columnKey, resource -> new Span()).toJson();
+        ObjectNode otherKey = new ComponentResourceColumn<Span>(columnKey + "-other", resource -> new Span()).toJson();
+        for (String hook : List.of("cellDidMount", "cellWillUnmount")) {
+            JsCallback callback = JsCallback.fromMarkerJson(json.get(hook));
+            Assertions.assertEquals(JsCallback.fromMarkerJson(sameKey.get(hook)), callback, hook);
+            Assertions.assertNotEquals(JsCallback.fromMarkerJson(otherKey.get(hook)), callback,
+                    hook + " should pass the column key");
+        }
     }
 
     /** The column writes the cell content and its hooks itself, and its chain keeps the type through the base. */
@@ -243,8 +256,7 @@ public class ComponentResourceColumnTest {
         Assertions.assertTrue(json.has("cellContent"), "should have cellContent");
         Assertions.assertTrue(json.has("cellDidMount"), "should have cellDidMount");
         Assertions.assertTrue(json.has("cellWillUnmount"), "should have cellWillUnmount");
-        Assertions.assertEquals("[\"deadline\"]",
-                json.get("cellDidMount").get("__jsSnippet").get("captures").toString(), "should pass the column key");
+        assertHooksTakeTheColumnKey(json, "deadline");
     }
 
     @Test

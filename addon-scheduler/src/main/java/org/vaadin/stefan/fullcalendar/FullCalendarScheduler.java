@@ -30,6 +30,7 @@ import com.vaadin.flow.dom.Element;
 import com.vaadin.flow.shared.Registration;
 import org.vaadin.stefan.fullcalendar.dataprovider.EntryProvider;
 import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.BooleanNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.util.*;
@@ -183,7 +184,7 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
     @Override
     protected void onDetach(DetachEvent detachEvent) {
         if (!activeComponentColumns.isEmpty()) {
-            getElement().callJsFunction("returnAllComponentsToContainer");
+            callClient("returnAllComponentsToContainer");
         }
         super.onDetach(detachEvent);
     }
@@ -475,14 +476,14 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
     protected void flushResourceOps() {
         flushOptions(); // the resources reach the client under the current options, the columns among them
         if (pendingRemoveAll) {
-            getElement().callJsFunction("removeAllResources");
+            callClient("removeAllResources");
         } else if (!pendingRemoves.isEmpty()) {
             // The client-side removeResources handler only reads array[i].id, but we
             // keep sending full resource.toJson() for wire-shape consistency with
             // addResources above.
             ArrayNode array = JsonFactory.createArray();
             pendingRemoves.values().forEach(r -> array.add(r.toJson()));
-            getElement().callJsFunction("removeResources", array);
+            callJsFunctionWithCallbacks("removeResources", array);
         }
         if (!pendingAdds.isEmpty()) {
             // pendingAdds is expected to contain only top-level resources; children
@@ -491,14 +492,11 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
             // onAttach replay filters to top-level before populating pendingAdds.
             ArrayNode array = JsonFactory.createArray();
             pendingAdds.values().forEach(r -> array.add(r.toJson()));
-            getElement().callJsFunction("addResources", array, pendingScrollToLast);
+            callJsFunctionWithCallbacks("addResources", array, BooleanNode.valueOf(pendingScrollToLast));
         }
         if (!pendingUpdates.isEmpty()) {
-            // The client-side updateResource takes a single resource JSON. Keep that shape
-            // to avoid a TS-side API addition; the loop still emits at most one JS call per
-            // pending update, batched together in the same request.
-            pendingUpdates.values().forEach(r ->
-                    getElement().callJsFunction("updateResource", r.toJson().toString()));
+            // one JS call per pending update, batched together in the same request
+            pendingUpdates.values().forEach(r -> callJsFunctionWithCallbacks("updateResource", r.toJson()));
         }
     }
 
