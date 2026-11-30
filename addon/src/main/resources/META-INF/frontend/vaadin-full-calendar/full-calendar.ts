@@ -634,7 +634,7 @@ export class FullCalendar extends HTMLElement {
      * @private
      */
     protected initEventProviderCallbacks() {
-        const callback = (info: any, successCallback: any, failureCallback: any) => {
+        const fetchEntries = (info: any, successCallback: any, failureCallback: any) => {
 
             if (this.prefetchEnabled) {
                 let rangeUnit = (this.calendar?.view as any)?.getCurrentData()?.dateProfile?.currentRangeUnit;
@@ -650,8 +650,14 @@ export class FullCalendar extends HTMLElement {
                 } else {
                     let getter: (() => number) | undefined = undefined;
                     let setter: ((amount: number) => any) | undefined = undefined;
+                    let amount = 1;
 
                     switch (rangeUnit) {
+                        case 'week':
+                            getter = Date.prototype.getDate;
+                            setter = Date.prototype.setDate;
+                            amount = 7;
+                            break;
                         case 'day':
                             getter = Date.prototype.getDate;
                             setter = Date.prototype.setDate;
@@ -667,8 +673,8 @@ export class FullCalendar extends HTMLElement {
                     }
 
                     if (setter && getter) {
-                        setter.call(info.start, getter.call(info.start) - 1);
-                        setter.call(info.end, getter.call(info.end) + 1);
+                        setter.call(info.start, getter.call(info.start) - amount);
+                        setter.call(info.end, getter.call(info.end) + amount);
                     }
                 }
             }
@@ -689,6 +695,20 @@ export class FullCalendar extends HTMLElement {
                 failureCallback(error?.message || "Failed to fetch entries");
             })
         };
+        // FullCalendar calls the events function while it computes its next state, so on a view change the view
+        // still holds the range unit of the previous view. A microtask later it holds the committed state. When several
+        // fetches start in one go, the earlier ones may use the unit of the latest view, but FullCalendar drops their
+        // results anyway, as it only takes the result of a source's latest fetch.
+        // FC-UPDATE: check that the view still reports the range unit of the fetched view a microtask later
+        const callback = (info: any, successCallback: any, failureCallback: any) =>
+            queueMicrotask(() => {
+                try {
+                    fetchEntries(info, successCallback, failureCallback);
+                } catch (error: any) {
+                    console.error("Failed to fetch entries from server:", error);
+                    failureCallback(error?.message || "Failed to fetch entries");
+                }
+            });
         this.calendar?.setOption("events", callback);
     }
 
