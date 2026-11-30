@@ -1,5 +1,9 @@
 package org.vaadin.stefan.fullcalendar;
 
+import com.vaadin.flow.dom.JsFunction;
+import com.vaadin.flow.js.JsDefinition;
+import com.vaadin.flow.js.JsExpression;
+import com.vaadin.flow.js.JsSnippets;
 import org.vaadin.stefan.fullcalendar.option.ClassName;
 import org.vaadin.stefan.fullcalendar.option.ConstraintValue;
 import org.vaadin.stefan.fullcalendar.option.JsCallback;
@@ -62,6 +66,27 @@ public class SerializationTest {
         FullCalendar copy = roundtrip(calendar);
         assertTrue(copy.options().getRawOption("dayCellClass").isPresent());
         assertEquals(3, copy.options().view(CalendarViewImpl.DAY_GRID_MONTH).getRawOption("dayCount").orElseThrow().asInt());
+    }
+
+    @JsDefinition
+    public interface Snippets extends JsSnippets {
+        @JsExpression("return function(arg) { return $0; };")
+        JsFunction dayCellClass(String className);
+    }
+
+    @Test
+    void calendarWithSnippetCallbacksIsSerializable() throws Exception {
+        JsCallback callback = JsCallback.of(JsSnippets.of(Snippets.class).dayCellClass("x"));
+        FullCalendar calendar = new FullCalendar();
+        calendar.options().setRawOption("moreLinkClassNames", callback);
+        calendar.options().setDayCellClass(callback);
+        calendar.options().view(CalendarViewImpl.DAY_GRID_MONTH).setRawOption("moreLinkClassNames", List.of(callback));
+
+        FullCalendar copy = roundtrip(calendar);
+        assertEquals(callback, JsCallback.fromMarkerJson(copy.options().view(CalendarViewImpl.DAY_GRID_MONTH)
+                .getRawOption("moreLinkClassNames").orElseThrow().get(0)));
+        assertEquals(callback, JsCallback.fromMarkerJson(copy.options().getRawOption("moreLinkClassNames").orElseThrow()));
+        assertEquals(callback, copy.options().getDayCellClass());
     }
 
     @Test

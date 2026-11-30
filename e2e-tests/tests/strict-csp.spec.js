@@ -64,6 +64,42 @@ test.describe('Strict Content Security Policy (#479)', () => {
         expect(await violations(page)).toEqual([]);
     });
 
+    // #486: each way the add-on sends a callback
+    test('snippet callbacks in options, entry sources, resources and draggables arrive without a violation', async ({ page }) => {
+        await gotoUnderPolicy(page, '/test/snippet-send-paths', '.fc-timeline');
+        const arrived = () => page.evaluate(() => window.__snippetsArrived ?? []);
+        const count = async name => (await arrived()).filter(n => n === name).length;
+
+        await expect.poll(arrived).toEqual(expect.arrayContaining(
+            ['option-initial', 'resource-add', 'resource-add-hall', 'source-add', 'draggable']));
+        // the calls queued before attach ran on the calendar created with the snippets of the initial options
+        await expect(page.locator('.fc-resourceTimelineWeek-view')).toBeVisible();
+
+        await page.click('#set-option');
+        await expect.poll(() => count('option-set')).toBe(1);
+
+        await page.click('#update-resource');
+        await expect.poll(() => count('resource-update')).toBe(1);
+
+        await page.click('#remove-resource');
+        await expect(page.locator('.fc-datagrid-cell:has-text("Hall")')).toHaveCount(0);
+        await expect(page.locator('.fc-datagrid-cell:has-text("Room")').first()).toBeVisible();
+
+        await page.click('#set-sources');
+        await expect.poll(() => count('source-set')).toBe(1);
+
+        // a reattach sends the entry sources, the resources and the draggables again
+        const draggableBefore = await count('draggable');
+        await page.click('#toggle');
+        await expect(page.locator('.fc-timeline')).toHaveCount(0);
+        await page.click('#toggle');
+        await expect(page.locator('.fc-timeline')).toBeVisible();
+        await expect.poll(() => count('source-set')).toBe(2);
+        await expect.poll(() => count('draggable')).toBe(draggableBefore + 1);
+
+        expect(await violations(page)).toEqual([]);
+    });
+
     test('a string callback is refused, so the policy is in force, and the calendar still renders', async ({ page }) => {
         await gotoUnderPolicy(page, '/test/native-event-listener', '.fc-event');
 

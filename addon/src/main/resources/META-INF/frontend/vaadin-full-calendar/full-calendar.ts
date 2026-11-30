@@ -119,9 +119,10 @@ function assignEntryId(info: any) {
  * <p>
  * A string marker ({@code __jsCallback}) is compiled with new Function, which a Content Security Policy without
  * unsafe-eval refuses. Only that callback is missing then, and the calendar still renders. A snippet marker
- * ({@code __jsSnippet}) names a function the build put into the bundle, registered by Flow in
- * window.Vaadin.Flow.jsSnippets. Called with the captures, it returns the producer, a function whose body is the
- * expression of the snippet method, "return function(...) {...}". Nothing is compiled from a string. See ADR 0005.
+ * ({@code __jsSnippet}) holds the producer itself: Flow resolved the snippet as a parameter of a declared call, which
+ * put it into the marker (FullCalendarJs on the server). Its body is the expression of the snippet method,
+ * "return function(...) {...}", with the parameters of the method bound. Nothing is compiled from a string.
+ * See ADR 0006.
  */
 function resolveProducer(value: any, parameterNames: string[] = []): ((...args: any[]) => any) | undefined {
     if (typeof value.__jsCallback === 'string') {
@@ -137,18 +138,8 @@ function resolveProducer(value: any, parameterNames: string[] = []): ((...args: 
         }
     }
 
-    const snippet = value.__jsSnippet;
-    if (snippet != null && typeof snippet.id === 'string') {
-        const registry = (window as any).Vaadin?.Flow?.jsSnippets;
-        const factory = registry && Object.prototype.hasOwnProperty.call(registry, snippet.id)
-            ? registry[snippet.id]
-            : undefined;
-        if (typeof factory !== 'function') {
-            console.error(`FullCalendar: no JavaScript in the bundle for the JsCallback snippet ${snippet.id}. `
-                + 'The build collects the JsDefinition interfaces it finds, but did not collect this one.');
-            return () => undefined;
-        }
-        return factory(...(snippet.captures ?? []));
+    if (typeof value.__jsSnippet === 'function') {
+        return value.__jsSnippet;
     }
 
     return undefined;
@@ -332,7 +323,9 @@ export class FullCalendar extends HTMLElement {
     }
 
     connectedCallback() {
-        if (!this._calendar) {
+        // with snippet callbacks in the initial options, initWithFunctions (FullCalendarJs on the server) brings them
+        // and creates the calendar
+        if (!this._calendar && !(this.initialOptions as any).__awaitFunctions) {
             this.initCalendar();
         }
         try {

@@ -1,5 +1,7 @@
 # Snippet callbacks are read from Flow's snippet registry
 
+Superseded by ADR 0006: the add-on no longer reads Flow internals.
+
 A `JsCallback` can be a snippet, a `JsFunction` that a `@JsDefinition` interface extending `JsSnippets` declares (#479). Vaadin's build puts the JavaScript of such interfaces into the frontend bundle, so nothing is compiled from a string and the callback works under `vaadin.content-security-policy=strict`.
 
 Flow turns a snippet into a function on the client only when it is a top-level parameter of `callJsFunction`/`executeJs`. Our callbacks sit inside JSON: in the options, which reach the client first as the element property `initialOptions`, in entry sources, resources, resource columns and draggables. The calendar is created in `connectedCallback`, before any client call arrives.

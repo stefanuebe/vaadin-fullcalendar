@@ -23,6 +23,9 @@ import com.vaadin.flow.component.*;
 import com.vaadin.flow.component.dependency.CssImport;
 import com.vaadin.flow.component.dependency.JsModule;
 import com.vaadin.flow.component.dependency.NpmPackage;
+import com.vaadin.flow.dom.Element;
+import com.vaadin.flow.dom.JsFunction;
+import com.vaadin.flow.function.SerializableRunnable;
 import com.vaadin.flow.shared.Registration;
 import org.vaadin.stefan.fullcalendar.CustomCalendarView.AnonymousCustomCalendarView;
 import org.vaadin.stefan.fullcalendar.converters.RRuleConverter;
@@ -33,6 +36,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.Serial;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -107,8 +114,9 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
 
     /**
      * The raw options in their client form, by library name. {@link #syncOptions()} sends them to the client.
+     * Transient like the other maps of JSON options: {@link #writeObject} writes them, because they can hold snippets.
      */
-    final Map<String, JsonNode> rawOptions = new HashMap<>();
+    transient Map<String, JsonNode> rawOptions = new HashMap<>();
 
     /** The typed options, see {@link #options()}. Their values lie under the raw options. */
     final CalendarOptions calendarOptions = createCalendarOptions();
@@ -118,11 +126,11 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
      */
     final Map<String, ViewOptions> perViewOptions = new HashMap<>();
     /** The raw options of single view types, by client-side view name, see {@link FullCalendarViewOptions}. */
-    final Map<String, Map<String, JsonNode>> perViewRawOptions = new HashMap<>();
+    transient Map<String, Map<String, JsonNode>> perViewRawOptions = new HashMap<>();
     private final FullCalendarOptions fullCalendarOptions = createOptions();
 
     /** The options the client got last, see {@link #syncOptions()}. */
-    private final Map<String, JsonNode> lastSentOptions = new HashMap<>();
+    private transient Map<String, JsonNode> lastSentOptions = new HashMap<>();
     private boolean optionSyncScheduled;
 
     /**
@@ -347,7 +355,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
                     if (!remoteEntrySourceRegistry.isEmpty()) {
                         ArrayNode sourcesArray = JsonFactory.createArray();
                         remoteEntrySourceRegistry.values().stream().map(RemoteEntrySource::toJson).forEach(sourcesArray::add);
-                        getElement().callJsFunction("restoreEventSources", sourcesArray);
+                        callJsFunctionWithCallbacks("restoreEventSources", sourcesArray);
                     }
 
                 });
@@ -397,7 +405,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
      */
     public void next() {
         flushOptions();
-        getElement().callJsFunction("next");
+        callClient("next");
     }
 
     /**
@@ -405,7 +413,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
      */
     public void previous() {
         flushOptions();
-        getElement().callJsFunction("previous");
+        callClient("previous");
     }
 
     /**
@@ -413,7 +421,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
      */
     public void today() {
         flushOptions();
-        getElement().callJsFunction("today");
+        callClient("today");
     }
 
     /**
@@ -469,7 +477,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
                         .fetchById(item.getId())
                         .ifPresent(refreshedEntry -> {
                             lastFetchedEntries.put(refreshedEntry.getId(), refreshedEntry);
-                            getElement().callJsFunction("refreshSingleEvent", refreshedEntry.getId());
+                            callClient("refreshSingleEvent", refreshedEntry.getId());
                         });
 
                 // refreshAllRequested = false; // why was this here?
@@ -492,7 +500,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
             refreshAllEntriesRequested = true;
             getElement().getNode().runWhenAttached(ui -> {
                 ui.beforeClientResponse(this, pExecutionContext -> {
-                    getElement().callJsFunction("refreshAllEvents");
+                    callClient("refreshAllEvents");
                     refreshAllEntriesRequested = false;
                 });
             });
@@ -611,7 +619,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
         currentViewName = view.getClientSideValue();
 
         flushOptions();
-        getElement().callJsFunction("changeView", currentViewName);
+        callClient("changeView", currentViewName);
     }
 
     /**
@@ -639,7 +647,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
     public void gotoDate(LocalDate date) {
         Objects.requireNonNull(date);
         flushOptions();
-        getElement().callJsFunction("gotoDate", date.toString());
+        callClient("gotoDate", date.toString());
     }
 
     /**
@@ -680,7 +688,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
     public void scrollToTime(String duration) {
         Objects.requireNonNull(duration);	// No format check, it is already done in the calendar code
         flushOptions();
-        getElement().callJsFunction("scrollToTime", duration);
+        callClient("scrollToTime", duration);
     }
     
     /**
@@ -692,7 +700,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
     public void scrollToTime(LocalTime duration) {
         Objects.requireNonNull(duration);
         flushOptions();
-        getElement().callJsFunction("scrollToTime", duration.format(DateTimeFormatter.ISO_LOCAL_TIME));
+        callClient("scrollToTime", duration.format(DateTimeFormatter.ISO_LOCAL_TIME));
     }
 
     /**
@@ -754,6 +762,10 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
             // the few hundred options there are.
             writeInitialOptions(currentOptions());
         }
+        scheduleOptionSync();
+    }
+
+    private void scheduleOptionSync() {
         if (!optionSyncScheduled) {
             optionSyncScheduled = true;
             getElement().getNode().runWhenAttached(ui -> ui.beforeClientResponse(this, context -> syncOptions()));
@@ -778,10 +790,13 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
         lastSentOptions.keySet().stream().filter(key -> !current.containsKey(key)).forEach(changes::putNull);
 
         if (!initialStateSent) {
-            writeInitialOptions(current);
+            SnippetFunctions initial = writeInitialOptions(current);
+            if (initial.hasFunctions()) {
+                getElement().executeJs(FullCalendarJs.class).initWithFunctions(initial.paths(), initial.functions());
+            }
             initialStateSent = true;
         } else if (!changes.isEmpty()) {
-            getElement().callJsFunction("setOptions", changes);
+            callJsFunctionWithCallbacks("setOptions", changes);
         }
 
         lastSentOptions.clear();
@@ -875,8 +890,99 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
         views.set(name, merged);
     }
 
-    private void writeInitialOptions(Map<String, JsonNode> options) {
-        getElement().setPropertyJson(INITIAL_OPTIONS, JsonFactory.createObject().setAll(options));
+    /**
+     * Writes the JSON options apart from the other fields. Java serialization writes a JsonNode as JSON text, which
+     * cannot hold the snippet callbacks inside.
+     */
+    @Serial
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        out.defaultWriteObject();
+        ObjectNode json = JsonFactory.createObject();
+        json.set("raw", JsonFactory.createObject().setAll(rawOptions));
+        ObjectNode perView = json.putObject("perView");
+        perViewRawOptions.forEach((view, options) -> perView.putObject(view).setAll(options));
+        json.set("lastSent", JsonFactory.createObject().setAll(lastSentOptions));
+
+        // the snippets go as Java objects beside the JSON
+        SnippetFunctions extracted = SnippetFunctions.extract(json);
+        out.writeObject(extracted.json());
+        out.writeObject(extracted.paths());
+        out.writeObject(extracted.functions());
+    }
+
+    @Serial
+    private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+        in.defaultReadObject();
+        JsonNode json = new SnippetFunctions((JsonNode) in.readObject(), (ArrayNode) in.readObject(),
+                (JsFunction[]) in.readObject()).restore();
+        rawOptions = toMap(json.get("raw"));
+        perViewRawOptions = new HashMap<>();
+        json.get("perView").properties().forEach(view -> perViewRawOptions.put(view.getKey(), toMap(view.getValue())));
+        lastSentOptions = toMap(json.get("lastSent"));
+    }
+
+    private static Map<String, JsonNode> toMap(JsonNode object) {
+        Map<String, JsonNode> map = new HashMap<>();
+        object.properties().forEach(property -> map.put(property.getKey(), property.getValue()));
+        return map;
+    }
+
+    /**
+     * Calls a client method with JSON arguments that may hold snippet callbacks. Flow resolves a snippet only as a
+     * parameter of a call, not inside JSON, so the snippets go as parameters of {@link FullCalendarJs#call} and the
+     * client puts them back in place. Without snippets, this is a plain {@code callJsFunction}.
+     *
+     * @param method    name of the client method
+     * @param arguments the arguments
+     */
+    void callJsFunctionWithCallbacks(String method, JsonNode... arguments) {
+        // taken out now, so a call held back holds no function inside JSON, which session serialization cannot write
+        SnippetFunctions extracted = SnippetFunctions.extract(JsonFactory.createArray().addAll(List.of(arguments)));
+        if (extracted.hasFunctions()) {
+            whenInitialStateSent(() -> getElement().executeJs(FullCalendarJs.class)
+                    .call(method, (ArrayNode) extracted.json(), extracted.paths(), extracted.functions()));
+        } else {
+            callClient(method, (Object[]) arguments);
+        }
+    }
+
+    /**
+     * Calls a client method, see {@link #whenInitialStateSent}.
+     *
+     * @param method    name of the client method
+     * @param arguments the arguments
+     */
+    void callClient(String method, Object... arguments) {
+        whenInitialStateSent(() -> getElement().callJsFunction(method, (Object[]) arguments));
+    }
+
+    /**
+     * Runs a client call at once, or, while the client has not got the initial options yet or the calendar is
+     * detached, right after the next option sync. A call queued before the attach would reach the client first
+     * otherwise. It would create the calendar before {@link FullCalendarJs#initWithFunctions} brings the snippets of
+     * the initial options, and these would be missing.
+     *
+     * @param call the call
+     */
+    void whenInitialStateSent(SerializableRunnable call) {
+        // detached, the client may lose the element before the next attach, so the call waits for the attach too
+        if (initialStateSent && isAttached()) {
+            call.run();
+        } else {
+            scheduleOptionSync(); // so the call runs after it
+            getElement().getNode().runWhenAttached(ui -> ui.beforeClientResponse(this, context -> call.run()));
+        }
+    }
+
+    private SnippetFunctions writeInitialOptions(Map<String, JsonNode> options) {
+        SnippetFunctions extracted = SnippetFunctions.extract(JsonFactory.createObject().setAll(options));
+        ObjectNode json = (ObjectNode) extracted.json();
+        if (extracted.hasFunctions()) {
+            // the client waits with the calendar until initWithFunctions brings the functions
+            json.put("__awaitFunctions", true);
+        }
+        getElement().setPropertyJson(INITIAL_OPTIONS, json);
+        return extracted;
     }
 
     /**
@@ -1062,7 +1168,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
      */
     public void render() {
         flushOptions();
-        getElement().callJsFunction("renderCalendar");
+        callClient("renderCalendar");
     }
 
     /**
@@ -1512,7 +1618,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
             el.removeAttribute("data-draggable-id");
             el.removeAttribute("data-event");
             if (isAttached()) {
-                getElement().callJsFunction("destroyDraggable", el);
+                callClient("destroyDraggable", el);
             }
         };
         draggableCleanups.put(id, cleanup);
@@ -1538,10 +1644,21 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
         String itemSelector = draggable.getItemSelector();
         JsCallback eventDataCallback = draggable.getEventDataCallback();
 
+        whenInitialStateSent(() -> sendInitDraggable(el, itemSelector, eventDataCallback));
+    }
+
+    private void sendInitDraggable(Element el, String itemSelector, JsCallback eventDataCallback) {
         if (itemSelector != null || eventDataCallback != null) {
-            getElement().callJsFunction("initDraggable", el,
-                    itemSelector != null ? itemSelector : "",
-                    eventDataCallback != null ? eventDataCallback.toMarkerJson() : null);
+            ArrayNode arguments = JsonFactory.createArray()
+                    .add(itemSelector != null ? itemSelector : "")
+                    .add(eventDataCallback != null ? eventDataCallback.toMarkerJson() : JsonFactory.createNull());
+            SnippetFunctions extracted = SnippetFunctions.extract(arguments);
+            if (extracted.hasFunctions()) {
+                getElement().executeJs(FullCalendarJs.class)
+                        .initDraggable(el, (ArrayNode) extracted.json(), extracted.paths(), extracted.functions());
+            } else {
+                getElement().callJsFunction("initDraggable", el, arguments.get(0), arguments.get(1));
+            }
         } else {
             getElement().callJsFunction("initDraggable", el);
         }
@@ -1592,7 +1709,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
         Objects.requireNonNull(source, "source must not be null");
         remoteEntrySourceRegistry.put(source.getId(), source);
         flushOptions();
-        getElement().callJsFunction("addEventSource", source.toJson());
+        callJsFunctionWithCallbacks("addEventSource", source.toJson());
         return () -> removeRemoteEntrySource(source.getId());
     }
 
@@ -1607,7 +1724,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
         Objects.requireNonNull(id, "id must not be null");
         remoteEntrySourceRegistry.remove(id);
         flushOptions();
-        getElement().callJsFunction("removeEventSource", id);
+        callClient("removeEventSource", id);
     }
 
     /**
@@ -1628,7 +1745,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
         ArrayNode array = JsonFactory.createArray();
         sources.stream().map(RemoteEntrySource::toJson).forEach(array::add);
         flushOptions();
-        getElement().callJsFunction("setEventSources", array);
+        callJsFunctionWithCallbacks("setEventSources", array);
         return () -> setRemoteEntrySources(java.util.Collections.emptyList());
     }
 
@@ -1662,7 +1779,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
      */
     public void refreshAllEntries() {
         flushOptions();
-        getElement().callJsFunction("refetchEvents");
+        callClient("refetchEvents");
     }
 
     /**
@@ -1682,7 +1799,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
     public void refreshRemoteEntrySource(String sourceId) {
         Objects.requireNonNull(sourceId);
         flushOptions();
-        getElement().callJsFunction("refetchEventSource", sourceId);
+        callClient("refetchEventSource", sourceId);
     }
 
     /**
@@ -1903,7 +2020,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
      * Maps to FullCalendar's {@code calendar.unselect()}.
      */
     public void clearSelection() {
-        getElement().callJsFunction("unselect");
+        callClient("unselect");
     }
 
     /**
