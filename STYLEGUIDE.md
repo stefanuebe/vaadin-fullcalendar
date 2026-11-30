@@ -476,8 +476,9 @@ configuration.
   the term on another page stays where the reader needs it, such as `info.event`
   in a JavaScript callback or `fc-event` in a class name.
 - **What only the scheduler has goes to the Scheduler page.** A topic page has
-  no scheduler section. The Scheduler page explains the scheduler variants of
-  events, options and class names, and the topic page may link there.
+  no scheduler section and no links or notes about the scheduler, which are noise
+  to readers who don't use it. The Scheduler page explains the scheduler variants
+  of events, options and class names.
 
 ### Release notes and migration guides
 
