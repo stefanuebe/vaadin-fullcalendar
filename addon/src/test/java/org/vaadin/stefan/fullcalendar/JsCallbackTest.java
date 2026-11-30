@@ -2,11 +2,23 @@ package org.vaadin.stefan.fullcalendar;
 
 import org.vaadin.stefan.fullcalendar.option.CssSelectorValue;
 import org.vaadin.stefan.fullcalendar.option.JsCallback;
+import com.vaadin.flow.component.html.Div;
+import com.vaadin.flow.dom.JsFunction;
+import com.vaadin.flow.js.JsDefinition;
+import com.vaadin.flow.js.JsExpression;
+import com.vaadin.flow.js.JsSnippets;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
 import java.lang.reflect.Field;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.time.DayOfWeek;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -65,7 +77,7 @@ class JsCallbackTest {
 
     @Test
     void jsCallback_of_null_returnsNull() {
-        assertNull(JsCallback.of(null));
+        assertNull(JsCallback.of((String) null));
     }
 
     @Test
@@ -166,12 +178,9 @@ class JsCallbackTest {
         FullCalendar calendar = new FullCalendar();
         calendar.addEntryNativeEventListener("click", "e => alert('hi')");
 
-        // Verify via reflection that the map has the entry
         var map = getNativeEventsMap(calendar);
-        assertNotNull(map);
         assertEquals(1, map.size());
-        assertTrue(map.containsKey("click"));
-        assertEquals("e => alert('hi')", map.get("click"));
+        assertEquals(JsCallback.of("e => alert('hi')"), map.get("click"));
     }
 
     @Test
@@ -184,86 +193,79 @@ class JsCallbackTest {
         assertEquals(2, map.size());
     }
 
-    // --- buildEntryDidMountMerged — merge logic tests ---
+    @Test
+    void addEntryNativeEventListener_classCallback_takesTheMethodNamedLikeTheEvent() {
+        FullCalendar calendar = new FullCalendar();
+        calendar.addEntryNativeEventListener("click", JsCallback.of(TestSnippets.class));
+
+        assertEquals(JsCallback.of(SNIPPETS.click()), getNativeEventsMap(calendar).get("click"));
+    }
+
+    // --- buildEntryDidMount — the value the client composes eventDidMount from ---
 
     @Test
-    void buildMerged_userCallbackOnly_returnsCallbackAsIs() {
+    void buildEntryDidMount_userCallbackOnly_returnsItsMarker() {
         FullCalendar calendar = new FullCalendar();
         calendar.setAutoProvideEntryIdOnClient(false);
-        calendar.options().setEntryDidMount(
-                JsCallback.of("function(info) { info.el.title = 'x'; }"));
+        calendar.options().setEntryDidMount(JsCallback.of("function(info) { info.el.title = 'x'; }"));
 
-        String merged = calendar.buildEntryDidMountMerged();
-        assertEquals("function(info) { info.el.title = 'x'; }", merged);
+        assertEquals(JsCallback.of("function(info) { info.el.title = 'x'; }").toMarkerJson(),
+                calendar.buildEntryDidMount());
     }
 
     @Test
-    void buildMerged_userCallbackWithTrailingSemicolon_staysAnExpression() {
-        FullCalendar calendar = new FullCalendar();
-        calendar.options().setEntryDidMount(
-                JsCallback.of("function(info) { info.el.title = 'x'; };"));
-
-        String merged = calendar.buildEntryDidMountMerged();
-        assertTrue(merged.contains("(function(info) { info.el.title = 'x'; }\n).apply(this, arguments)"), merged);
-    }
-
-    @Test
-    void buildMerged_nativeListenerOnly_generatesWrapper() {
+    void buildEntryDidMount_nothingSet_returnsNull() {
         FullCalendar calendar = new FullCalendar();
         calendar.setAutoProvideEntryIdOnClient(false);
-        calendar.addEntryNativeEventListener("click", "e => alert(1)");
-
-        String merged = calendar.buildEntryDidMountMerged();
-        assertNotNull(merged);
-        assertTrue(merged.startsWith("function(info) {"));
-        assertTrue(merged.contains("addEventListener('click', e => alert(1))"));
-        assertTrue(merged.endsWith("}"));
+        assertNull(calendar.buildEntryDidMount());
     }
 
     @Test
-    void buildMerged_userCallbackAndNativeListeners_mergesCorrectly() {
+    void buildEntryDidMount_allLayers_composesThem() {
         FullCalendar calendar = new FullCalendar();
-        calendar.options().setEntryDidMount(
-                JsCallback.of("function(info) { info.el.title = 'x'; }"));
+        calendar.options().setEntryDidMount(JsCallback.of("info => info.el.title = 'x'"));
         calendar.addEntryNativeEventListener("click", "e => {}");
 
-        String merged = calendar.buildEntryDidMountMerged();
-        assertNotNull(merged);
-        // User callback content preserved
-        assertTrue(merged.contains("info.el.title = 'x'"));
-        // Native listener registered after the user callback
-        assertTrue(merged.contains("addEventListener('click', e => {})"));
-        // Starts with function and ends with closing brace
-        assertTrue(merged.startsWith("function(info)"));
-        assertTrue(merged.endsWith("}"));
+        JsonNode composed = calendar.buildEntryDidMount().get(FullCalendar.ENTRY_DID_MOUNT_MARKER_KEY);
+        assertTrue(composed.get("autoId").asBoolean());
+        assertEquals(JsCallback.of("info => info.el.title = 'x'").toMarkerJson(), composed.get("user"));
+        assertEquals(JsCallback.of("e => {}").toMarkerJson(), composed.get("listeners").get("click"));
     }
 
     @Test
-    void buildMerged_nothingSet_returnsNull() {
+    void buildEntryDidMount_autoIdOnly_hasNoUserCallbackAndNoListeners() {
         FullCalendar calendar = new FullCalendar();
-        calendar.setAutoProvideEntryIdOnClient(false);
-        assertNull(calendar.buildEntryDidMountMerged());
+
+        JsonNode composed = calendar.buildEntryDidMount().get(FullCalendar.ENTRY_DID_MOUNT_MARKER_KEY);
+        assertTrue(composed.get("autoId").asBoolean());
+        assertFalse(composed.has("user"));
+        assertTrue(composed.get("listeners").isEmpty());
     }
 
     @Test
-    void buildMerged_userCallbackCleared_nativeListenerRemains() {
+    void buildEntryDidMount_userCallbackCleared_nativeListenerRemains() {
         FullCalendar calendar = new FullCalendar();
         calendar.setAutoProvideEntryIdOnClient(false);
-        calendar.options().setEntryDidMount(
-                JsCallback.of("function(info) { }"));
+        calendar.options().setEntryDidMount(JsCallback.of("function(info) { }"));
         calendar.addEntryNativeEventListener("mouseover", "e => {}");
-
-        // Clear user callback
         calendar.options().setEntryDidMount(null);
 
-        String merged = calendar.buildEntryDidMountMerged();
-        assertNotNull(merged, "native listener should still produce a merged function");
-        assertTrue(merged.contains("addEventListener('mouseover'"));
-        // User callback content should NOT be in the merged string
-        assertFalse(merged.contains("info.el"));
+        JsonNode composed = calendar.buildEntryDidMount().get(FullCalendar.ENTRY_DID_MOUNT_MARKER_KEY);
+        assertFalse(composed.get("autoId").asBoolean());
+        assertFalse(composed.has("user"));
+        assertTrue(composed.get("listeners").has("mouseover"));
     }
 
-    // --- autoProvideEntryIdOnClient — default snippet injection ---
+    @Test
+    void buildEntryDidMount_classCallback_takesTheEntryDidMountMethod() {
+        FullCalendar calendar = new FullCalendar();
+        calendar.setAutoProvideEntryIdOnClient(false);
+        calendar.options().setEntryDidMount(JsCallback.of(TestSnippets.class));
+
+        assertEquals(JsCallback.of(SNIPPETS.entryDidMount()).toMarkerJson(), calendar.buildEntryDidMount());
+    }
+
+    // --- autoProvideEntryIdOnClient ---
 
     @Test
     void autoProvideEntryIdOnClient_defaultsToTrue() {
@@ -280,113 +282,204 @@ class JsCallbackTest {
         assertTrue(calendar.isAutoProvideEntryIdOnClient());
     }
 
-    @Test
-    void buildMerged_autoProvideOnly_wrapsSnippetInFunction() {
-        FullCalendar calendar = new FullCalendar();
-        String merged = calendar.buildEntryDidMountMerged();
-        assertNotNull(merged);
-        assertTrue(merged.startsWith("function(info) {"));
-        assertTrue(merged.contains(FullCalendar.DEFAULT_ENTRY_ID_ASSIGNMENT_SNIPPET));
-        assertTrue(merged.endsWith("}"));
+    // --- Snippets ---
+
+    @JsDefinition
+    public interface TestSnippets extends JsSnippets {
+        @JsExpression("return function(info) { info.el.title = info.event.title; };")
+        JsFunction entryDidMount();
+
+        @JsExpression("return function(arg) { return $0 + arg.event.title.length; };")
+        JsFunction titleLengthClass(String prefix);
+
+        @JsExpression("return function(e) { };")
+        JsFunction click();
+
+        @JsExpression("return function(arg) { return [$0, $1, $2, $3]; };")
+        JsFunction values(int number, boolean flag, Character character, DayOfWeek day);
+    }
+
+    @JsDefinition
+    public interface ListSnippets extends JsSnippets {
+        @JsExpression("return function() { return $0; };")
+        JsFunction withList(List<String> values);
+    }
+
+    private static final TestSnippets SNIPPETS = JsSnippets.of(TestSnippets.class);
+
+    /** Package-private, as an application may declare its snippets. */
+    @JsDefinition
+    interface PackagePrivateSnippets extends JsSnippets {
+        @JsExpression("return function(info) { };")
+        JsFunction entryDidMount();
     }
 
     @Test
-    void buildMerged_autoProvideAndUserCallback_defaultPrefixesUser() {
-        FullCalendar calendar = new FullCalendar();
-        calendar.options().setEntryDidMount(
-                JsCallback.of("function(info) { info.el.title = 'x'; }"));
+    void ofClass_packagePrivateInterface_takesTheMethod() {
+        JsCallback callback = JsCallback.forProperty(JsCallback.of(PackagePrivateSnippets.class), "entryDidMount");
+        assertEquals(JsCallback.of(JsSnippets.of(PackagePrivateSnippets.class).entryDidMount()), callback);
+    }
 
-        String merged = calendar.buildEntryDidMountMerged();
-        assertNotNull(merged);
-        int snippetIdx = merged.indexOf("arguments[0].el.id = ");
-        int userIdx = merged.indexOf("info.el.title = 'x'");
-        assertTrue(snippetIdx > 0, "default snippet must be present");
-        assertTrue(userIdx > 0, "user callback body must be present");
-        assertTrue(snippetIdx < userIdx, "default snippet must run before user callback so user can override the id");
+    /** Named like the properties of the setters outside the options. */
+    @JsDefinition
+    public interface SetterSnippets extends JsSnippets {
+        @JsExpression("return function() { };")
+        JsFunction allow();
+
+        @JsExpression("return function() { };")
+        JsFunction success();
+
+        @JsExpression("return function() { };")
+        JsFunction failure();
+
+        @JsExpression("return function() { };")
+        JsFunction eventDataTransform();
+
+        @JsExpression("return function() { };")
+        JsFunction eventDataCallback();
     }
 
     @Test
-    void buildMerged_autoProvideUserAndNative_allThreePresentInOrder() {
-        FullCalendar calendar = new FullCalendar();
-        calendar.options().setEntryDidMount(
-                JsCallback.of("function(info) { info.el.title = 'x'; }"));
-        calendar.addEntryNativeEventListener("click", "e => {}");
+    void ofClass_settersOutsideTheOptions_takeTheMethodNamedLikeTheirProperty() {
+        JsCallback callback = JsCallback.of(SetterSnippets.class);
+        SetterSnippets snippets = JsSnippets.of(SetterSnippets.class);
 
-        String merged = calendar.buildEntryDidMountMerged();
-        assertNotNull(merged);
-        int defaultIdx = merged.indexOf("arguments[0].el.id = ");
-        int userIdx = merged.indexOf("info.el.title = 'x'");
-        int nativeIdx = merged.indexOf("addEventListener('click'");
-        assertTrue(defaultIdx > 0 && userIdx > defaultIdx && nativeIdx > userIdx,
-                "order must be: default -> user -> native, got default=" + defaultIdx + " user=" + userIdx + " native=" + nativeIdx);
+        JsonFeedEntrySource source = new JsonFeedEntrySource("/feed")
+                .withAllow(callback).withSuccess(callback).withFailure(callback).withEventDataTransform(callback);
+        assertEquals(JsCallback.of(snippets.allow()), source.getAllow());
+        assertEquals(JsCallback.of(snippets.success()), source.getSuccess());
+        assertEquals(JsCallback.of(snippets.failure()), source.getFailure());
+        assertEquals(JsCallback.of(snippets.eventDataTransform()), source.getEventDataTransform());
+
+        Draggable draggable = new Draggable(new Div()).withEventDataCallback(callback);
+        assertEquals(JsCallback.of(snippets.eventDataCallback()), draggable.getEventDataCallback());
     }
 
     @Test
-    void buildMerged_autoProvideAndNativeOnly_wrapsBoth() {
-        FullCalendar calendar = new FullCalendar();
-        calendar.addEntryNativeEventListener("mouseover", "e => {}");
+    void ofSnippet_marker_hasTheFunctionIdAndTheCaptures() {
+        JsCallback callback = JsCallback.of(SNIPPETS.titleLengthClass("len-"));
 
-        String merged = calendar.buildEntryDidMountMerged();
-        assertNotNull(merged);
-        assertTrue(merged.startsWith("function(info) {"));
-        assertTrue(merged.contains(FullCalendar.DEFAULT_ENTRY_ID_ASSIGNMENT_SNIPPET));
-        assertTrue(merged.contains("addEventListener('mouseover'"));
-        assertTrue(merged.endsWith("}"));
+        JsonNode snippet = callback.toMarkerJson().get("__jsSnippet");
+        assertEquals(SNIPPETS.titleLengthClass("len-").getDeclaredCall().getFunctionId(), snippet.get("id").asString());
+        assertEquals("[\"len-\"]", snippet.get("captures").toString());
+        assertTrue(callback.isSnippet());
+        assertNull(callback.getJsFunction());
     }
 
     @Test
-    void defaultSnippet_contains_mirrorGuard_and_isStartGuard() {
-        String s = FullCalendar.DEFAULT_ENTRY_ID_ASSIGNMENT_SNIPPET;
-        assertTrue(s.contains("fc-event-mirror"), "must skip mirror elements via CSS class");
-        assertTrue(s.contains("isStart"), "must skip non-start segments");
-        assertTrue(s.contains("data-resource-id"), "must look up resource context for multi-resource disambiguation");
-        assertTrue(s.contains("'entry-' + arguments[0].event.id"), "must use entry-<id> schema");
+    void ofSnippet_plainCaptures_areSentAsJsonValues() {
+        JsonNode captures = JsCallback.of(SNIPPETS.values(3, true, 'x', DayOfWeek.MONDAY))
+                .toMarkerJson().get("__jsSnippet").get("captures");
+        assertEquals("[3,true,\"x\",\"MONDAY\"]", captures.toString());
     }
 
     @Test
-    void buildMerged_expressionBodyArrowWithNativeListeners_keepsTheIdAndTheListeners() {
-        FullCalendar calendar = new FullCalendar();
-        calendar.options().setEntryDidMount(
-                JsCallback.of("info => info.el.title = 'x'"));
-        calendar.addEntryNativeEventListener("click", "e => {}");
-
-        String merged = calendar.buildEntryDidMountMerged();
-        assertTrue(merged.contains("(info => info.el.title = 'x'\n).apply(this, arguments)"), merged);
-        assertTrue(merged.contains(FullCalendar.DEFAULT_ENTRY_ID_ASSIGNMENT_SNIPPET), merged);
-        assertTrue(merged.contains("addEventListener('click', e => {})"), merged);
+    void ofSnippet_otherCapture_throws() {
+        ListSnippets snippets = JsSnippets.of(ListSnippets.class);
+        assertThrows(IllegalArgumentException.class, () -> JsCallback.of(snippets.withList(List.of("a"))));
     }
 
     @Test
-    void buildMerged_braceInTheParameters_wrapsTheCallbackUnchanged() {
-        FullCalendar calendar = new FullCalendar();
-        calendar.options().setEntryDidMount(
-                JsCallback.of("({el}, options = {}) => { el.title = 'x'; }"));
-
-        String merged = calendar.buildEntryDidMountMerged();
-        assertTrue(merged.contains("(({el}, options = {}) => { el.title = 'x'; }\n).apply(this, arguments)"), merged);
+    void ofSnippet_stringFunction_throws() {
+        assertThrows(IllegalArgumentException.class,
+                () -> JsCallback.of(JsFunction.of("return 1;")));
     }
 
     @Test
-    void buildMerged_defaultSnippet_runsInItsOwnFunction() {
-        // The id snippet's return for drag mirrors must not skip the user callback. Its arguments[0] must be the info object.
-        FullCalendar calendar = new FullCalendar();
-        calendar.options().setEntryDidMount(
-                JsCallback.of("info => { info.el.title = 'x'; }"));
+    void ofSnippet_null_returnsNull() {
+        assertNull(JsCallback.of((JsFunction) null));
+        assertNull(JsCallback.of((Class<TestSnippets>) null));
+    }
 
-        String merged = calendar.buildEntryDidMountMerged();
-        assertTrue(merged.contains("(function() {\n" + FullCalendar.DEFAULT_ENTRY_ID_ASSIGNMENT_SNIPPET
-                + "}).apply(this, arguments);"), merged);
+    @Test
+    void ofSnippet_markerRoundTrip() {
+        JsCallback callback = JsCallback.of(SNIPPETS.titleLengthClass("len-"));
+        assertEquals(callback, JsCallback.fromMarkerJson(callback.toMarkerJson()));
+        assertTrue(JsCallback.isMarker(callback.toMarkerJson()));
+    }
+
+    @Test
+    void ofSnippet_equalsByFunctionAndCaptures() {
+        assertEquals(JsCallback.of(SNIPPETS.titleLengthClass("a")), JsCallback.of(SNIPPETS.titleLengthClass("a")));
+        assertEquals(JsCallback.of(SNIPPETS.titleLengthClass("a")).hashCode(),
+                JsCallback.of(SNIPPETS.titleLengthClass("a")).hashCode());
+        assertNotEquals(JsCallback.of(SNIPPETS.titleLengthClass("a")), JsCallback.of(SNIPPETS.titleLengthClass("b")));
+    }
+
+    @Test
+    void ofClass_optionField_sendsTheMethodNamedLikeTheField() {
+        FullCalendar calendar = new FullCalendar();
+        calendar.options().setEntryDidMount(JsCallback.of(TestSnippets.class));
+
+        assertEquals(JsCallback.of(SNIPPETS.entryDidMount()).toMarkerJson(),
+                FullCalendarOptions.toJson(calendar.calendarOptions).get("eventDidMount"));
+    }
+
+    @Test
+    void ofClass_rawOption_takesTheMethodNamedLikeTheOption() {
+        FullCalendar calendar = new FullCalendar();
+        calendar.options().setRawOption("click", JsCallback.of(TestSnippets.class));
+
+        assertEquals(JsCallback.of(SNIPPETS.click()).toMarkerJson(), calendar.options().getRawOption("click").orElseThrow());
+    }
+
+    @Test
+    void ofClass_missingMethod_throwsOnLookup() {
+        JsCallback callback = JsCallback.of(TestSnippets.class);
+        assertThrows(IllegalArgumentException.class, () -> JsCallback.forProperty(callback, "eventContent"));
+    }
+
+    @Test
+    void ofClass_methodWithParameters_throwsOnLookup() {
+        JsCallback callback = JsCallback.of(TestSnippets.class);
+        assertThrows(IllegalArgumentException.class, () -> JsCallback.forProperty(callback, "titleLengthClass"));
+    }
+
+    @Test
+    void ofClass_withoutProperty_cannotBeSent() {
+        assertThrows(IllegalStateException.class, () -> JsCallback.of(TestSnippets.class).toMarkerJson());
+    }
+
+    @Test
+    void forProperty_otherCallbacks_stayAsTheyAre() {
+        JsCallback string = JsCallback.of("e => {}");
+        assertSame(string, JsCallback.forProperty(string, "click"));
+        assertNull(JsCallback.forProperty(null, "click"));
+    }
+
+    @Test
+    void snippetCallback_ofAnOptionWithAClientHandler_runsAfterTheHandler() {
+        FullCalendar calendar = new FullCalendar();
+        calendar.options().setViewDidMount(JsCallback.of(SNIPPETS.click()));
+
+        Map<String, JsonNode> options = new HashMap<>();
+        options.put("viewDidMount", JsCallback.of(SNIPPETS.click()).toMarkerJson());
+        calendar.contributeOptions(options);
+
+        assertTrue(options.get("viewDidMount").path(FullCalendar.AFTER_CLIENT_HANDLER_KEY).asBoolean());
+    }
+
+    @Test
+    void snippetCallbacks_areSerializable() throws Exception {
+        for (JsCallback callback : List.of(JsCallback.of(SNIPPETS.titleLengthClass("a")), JsCallback.of(TestSnippets.class))) {
+            var bytes = new ByteArrayOutputStream();
+            try (var out = new ObjectOutputStream(bytes)) {
+                out.writeObject(callback);
+            }
+            try (var in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+                assertEquals(callback, in.readObject());
+            }
+        }
     }
 
     // --- Helpers ---
 
-
     @SuppressWarnings("unchecked")
-    private static java.util.Map<String, String> getNativeEventsMap(FullCalendar calendar) {
+    private static Map<String, JsCallback> getNativeEventsMap(FullCalendar calendar) {
         try {
             Field field = FullCalendar.class.getDeclaredField("customNativeEventsMap");
             field.setAccessible(true);
-            return (java.util.Map<String, String>) field.get(calendar);
+            return (Map<String, JsCallback>) field.get(calendar);
         } catch (ReflectiveOperationException e) {
             throw new RuntimeException(e);
         }

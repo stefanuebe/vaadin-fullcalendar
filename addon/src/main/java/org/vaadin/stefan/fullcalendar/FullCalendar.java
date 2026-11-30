@@ -24,7 +24,6 @@ import com.vaadin.flow.component.dependency.CssImport;
 import com.vaadin.flow.component.dependency.JsModule;
 import com.vaadin.flow.component.dependency.NpmPackage;
 import com.vaadin.flow.shared.Registration;
-import org.apache.commons.lang3.StringUtils;
 import org.vaadin.stefan.fullcalendar.CustomCalendarView.AnonymousCustomCalendarView;
 import org.vaadin.stefan.fullcalendar.converters.RRuleConverter;
 import org.vaadin.stefan.fullcalendar.dataprovider.EntryProvider;
@@ -97,6 +96,8 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
             "viewDidMount", "navLinkDayClick", "navLinkWeekClick");
     /** The key in a JsCallback marker that makes the client run the callback after its own handler. */
     static final String AFTER_CLIENT_HANDLER_KEY = "__afterClientHandler";
+    /** The key of the {@code eventDidMount} value the client composes, see {@link #buildEntryDidMount()}. */
+    static final String ENTRY_DID_MOUNT_MARKER_KEY = "__entryDidMount";
 
     /**
      * Caches the entries of the last client fetch for entry based events. Cleared and repopulated
@@ -161,7 +162,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
     // only ever accessed under the Vaadin session lock (all component mutation is), so no extra guarding needed
     private boolean refreshAllEntriesRequested;
 
-    private final Map<String, String> customNativeEventsMap = new LinkedHashMap<>();
+    private final Map<String, JsCallback> customNativeEventsMap = new LinkedHashMap<>();
     private boolean autoProvideEntryIdOnClient = true;
 
     /**
@@ -835,9 +836,9 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
         if (height != null) {
             options.put("height", JsonUtils.toJsonNode(height));
         }
-        String merged = buildEntryDidMountMerged();
-        if (merged != null) {
-            options.put("eventDidMount", JsCallback.of(merged).toMarkerJson());
+        ObjectNode entryDidMount = buildEntryDidMount();
+        if (entryDidMount != null) {
+            options.put("eventDidMount", entryDidMount);
         }
         CALLBACKS_AFTER_CLIENT_HANDLER.forEach(key -> {
             if (options.get(key) instanceof ObjectNode marker && JsCallback.isMarker(marker)) {
@@ -921,7 +922,31 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
      * @return registration to remove the native event listener
      */
     public Registration addEntryNativeEventListener(String eventName, String eventCallback) {
-        customNativeEventsMap.put(eventName, eventCallback);
+        return addEntryNativeEventListener(eventName, JsCallback.of(eventCallback));
+    }
+
+    /**
+     * Adds a native, client side event listener for all entries, as {@link #addEntryNativeEventListener(String, String)}
+     * does. The callback may be a snippet, see {@link JsCallback}. A callback of {@link JsCallback#of(Class)} takes
+     * the snippet method named like the event, for instance {@code mouseover}.
+     * <p>
+     * The listener is called with {@code this} set to the entry element, as any DOM event listener. A snippet reads
+     * {@code info} of the mount, as the string form does, when its method declares it with
+     * {@code @JsFunctionParameterNames("info")}:
+     * <pre>{@code
+     * @JsExpression("return function(e) { alert(info.event.title); };")
+     * @JsFunctionParameterNames("info")
+     * JsFunction dblclick();
+     * }</pre>
+     *
+     * @param eventName javascript event name
+     * @param eventCallback javascript event callback to be hooked to the event
+     * @return registration to remove the native event listener
+     * @throws NullPointerException when the event name or the callback is null
+     */
+    public Registration addEntryNativeEventListener(String eventName, JsCallback eventCallback) {
+        Objects.requireNonNull(eventName);
+        customNativeEventsMap.put(eventName, Objects.requireNonNull(JsCallback.forProperty(eventCallback, eventName)));
         optionsChanged();
 
         return Registration.once(() -> {
@@ -931,79 +956,39 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
     }
 
     /**
-     * JS snippet the merged eventDidMount callback runs first, as its own function, when
-     * {@link #isAutoProvideEntryIdOnClient()} is {@code true}. Assigns {@code id="entry-<entryId>"}
-     * to the start segment of each rendered entry, with a {@code -<resourceId>} suffix
-     * when the entry is assigned to more than one resource (Scheduler resource views).
-     * Drag-preview elements (mirrors) and non-start segments of multi-day entries are
-     * skipped so the id remains unique.
-     */
-    static final String DEFAULT_ENTRY_ID_ASSIGNMENT_SNIPPET =
-            "if (arguments[0].el && arguments[0].el.classList && arguments[0].el.classList.contains('fc-event-mirror')) return;\n"
-                    + "if (arguments[0].event.id && arguments[0].isStart) {\n"
-                    // FC's Scheduler plugin patches EventApi.prototype.getResources even for
-                    // plain (non-scheduler) calendars when the plugin is on the classpath.
-                    // Its body is `this._def.resourceIds.map(...)` which throws for entries
-                    // that were never set up with resource support (_def.resourceIds is
-                    // undefined). Swallow the error here; we only need the resource id for
-                    // multi-resource uniqueness, which by definition means the entry HAS
-                    // resources, so a throw means "no resources, plain entry-<id>".
-                    + "  var _resources = [];\n"
-                    + "  try { var _resFn = arguments[0].event.getResources;"
-                    + " if (_resFn) _resources = _resFn.call(arguments[0].event) || []; } catch (_e) { _resources = []; }\n"
-                    + "  var _resEl = arguments[0].el.closest ? arguments[0].el.closest('[data-resource-id]') : null;\n"
-                    + "  var _resId = _resEl ? _resEl.getAttribute('data-resource-id') : null;\n"
-                    + "  arguments[0].el.id = (_resources.length > 1 && _resId)\n"
-                    + "    ? 'entry-' + arguments[0].event.id + '-' + _resId\n"
-                    + "    : 'entry-' + arguments[0].event.id;\n"
-                    + "}\n";
-
-    /**
-     * Builds the merged eventDidMount function string from three layers:
-     * the default id-assignment snippet (when {@link #isAutoProvideEntryIdOnClient()} is true),
-     * the user callback set via {@link FullCalendarOptions#setEntryDidMount(JsCallback)}, and native entry event
-     * listeners registered via {@link #addEntryNativeEventListener(String, String)}.
+     * Builds the client value of {@code eventDidMount} from three layers: the automatic entry id (when
+     * {@link #isAutoProvideEntryIdOnClient()} is true), the user callback set via
+     * {@link FullCalendarOptions#setEntryDidMount(JsCallback)}, and the native entry event listeners registered via
+     * {@link #addEntryNativeEventListener(String, JsCallback)}.
      * <p>
-     * The merged function calls the default snippet first, the user callback next and registers the native listeners
-     * last. This lets the user callback override the default id by reassigning {@code info.el.id}. The snippet and
-     * the user callback each run as their own function with {@code this} and all arguments, so the user callback may
-     * have any function form, and a {@code return} in one layer does not skip the others.
+     * The client composes them into one function, see {@code createEntryDidMount} in {@code full-calendar.ts}. It
+     * assigns the id first, calls the user callback next and registers the native listeners last. This lets the user
+     * callback override the default id by reassigning {@code info.el.id}.
      * <p>
-     * The user callback alone is returned as it is. Returns {@code null} only when all three layers are empty.
+     * When only the user callback is set, its marker JSON is returned. Returns {@code null} only when all three layers
+     * are empty.
      * <p>
      * Package-private for testing.
      */
-    String buildEntryDidMountMerged() {
-        JsCallback entryDidMount = calendarOptions.getEntryDidMount();
-        String userCallback = entryDidMount != null ? entryDidMount.getJsFunction() : null;
-        boolean hasUser = StringUtils.isNotBlank(userCallback);
+    ObjectNode buildEntryDidMount() {
+        // the options setter is generated and does not resolve a callback of JsCallback.of(Class)
+        JsCallback userCallback = JsCallback.forProperty(calendarOptions.getEntryDidMount(), "entryDidMount");
 
         if (!autoProvideEntryIdOnClient && customNativeEventsMap.isEmpty()) {
-            return hasUser ? userCallback : null;
+            return userCallback != null ? userCallback.toMarkerJson() : null;
         }
 
-        StringBuilder merged = new StringBuilder("function(info) {\n");
-        if (autoProvideEntryIdOnClient) {
-            merged.append("(function() {\n")
-                    .append(DEFAULT_ENTRY_ID_ASSIGNMENT_SNIPPET)
-                    .append("}).apply(this, arguments);\n");
+        ObjectNode composed = JsonFactory.createObject();
+        composed.put("autoId", autoProvideEntryIdOnClient);
+        if (userCallback != null) {
+            composed.set("user", userCallback.toMarkerJson());
         }
-        if (hasUser) {
-            // A trailing semicolon would end the statement inside the parentheses, and the line break keeps a trailing
-            // line comment from swallowing the closing parenthesis.
-            merged.append("(")
-                    .append(userCallback.replaceFirst(";+$", ""))
-                    .append("\n).apply(this, arguments);\n");
-        }
-        customNativeEventsMap.forEach((eventName, eventCallback) -> merged
-                .append("arguments[0].el.addEventListener('")
-                .append(eventName.replace("\\", "\\\\").replace("'", "\\'"))
-                .append("', ")
-                .append(eventCallback)
-                .append(");\n"));
-        merged.append("}");
+        ObjectNode listeners = composed.putObject("listeners");
+        customNativeEventsMap.forEach((eventName, callback) -> listeners.set(eventName, callback.toMarkerJson()));
 
-        return merged.toString();
+        ObjectNode marker = JsonFactory.createObject();
+        marker.set(ENTRY_DID_MOUNT_MARKER_KEY, composed);
+        return marker;
     }
 
     /**
@@ -1697,7 +1682,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
     public void refreshRemoteEntrySource(String sourceId) {
         Objects.requireNonNull(sourceId);
         flushOptions();
-        getElement().executeJs("var s = this.calendar.getEventSourceById($0); if (s) s.refetch();", sourceId);
+        getElement().callJsFunction("refetchEventSource", sourceId);
     }
 
     /**
@@ -1918,7 +1903,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
      * Maps to FullCalendar's {@code calendar.unselect()}.
      */
     public void clearSelection() {
-        getElement().executeJs("this.calendar.unselect()");
+        getElement().callJsFunction("unselect");
     }
 
     /**

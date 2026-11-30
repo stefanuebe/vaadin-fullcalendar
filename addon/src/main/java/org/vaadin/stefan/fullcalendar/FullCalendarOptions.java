@@ -16,6 +16,7 @@
  */
 package org.vaadin.stefan.fullcalendar;
 
+import org.vaadin.stefan.fullcalendar.option.JsCallback;
 import org.vaadin.stefan.fullcalendar.option.Timezone;
 import lombok.experimental.Delegate;
 import org.vaadin.stefan.fullcalendar.converters.JsonItemPropertyConverter;
@@ -87,6 +88,10 @@ public class FullCalendarOptions extends AbstractOptions {
         Map<String, JsonNode> json = new LinkedHashMap<>();
         for (OptionField field : FIELDS.computeIfAbsent(data.getClass(), OptionField::read)) {
             Object value = field.get(data);
+            if (value instanceof JsCallback callback) {
+                // a callback of JsCallback.of(Class) takes the snippet method named like the field
+                value = JsCallback.forProperty(callback, field.field().getName());
+            }
             if (value != null) {
                 json.put(field.name(), field.converter() != null
                         ? field.converter().toClientModel(value, null)
