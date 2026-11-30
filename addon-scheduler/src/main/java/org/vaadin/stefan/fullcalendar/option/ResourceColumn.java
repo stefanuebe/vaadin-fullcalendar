@@ -86,7 +86,7 @@ public class ResourceColumn extends AbstractResourceColumn<ResourceColumn> {
      * @return this column
      */
     public ResourceColumn withCellContent(ContentValue content) {
-        this.cellContent = content;
+        this.cellContent = resolveCallback(content, "cellContent");
         return this;
     }
 

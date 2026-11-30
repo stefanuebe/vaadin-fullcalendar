@@ -307,6 +307,19 @@ class JsCallbackTest {
 
     private static final TestSnippets SNIPPETS = JsSnippets.of(TestSnippets.class);
 
+    /** Package-private, as an application may declare its snippets. */
+    @JsDefinition
+    interface PackagePrivateSnippets extends JsSnippets {
+        @JsExpression("return function(info) { };")
+        JsFunction entryDidMount();
+    }
+
+    @Test
+    void ofClass_packagePrivateInterface_takesTheMethod() {
+        JsCallback callback = JsCallback.forProperty(JsCallback.of(PackagePrivateSnippets.class), "entryDidMount");
+        assertEquals(JsCallback.of(JsSnippets.of(PackagePrivateSnippets.class).entryDidMount()), callback);
+    }
+
     /** Named like the properties of the setters outside the options. */
     @JsDefinition
     public interface SetterSnippets extends JsSnippets {

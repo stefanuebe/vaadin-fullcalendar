@@ -23,8 +23,7 @@ import com.vaadin.flow.js.JsSnippets;
 
 /**
  * The cell callbacks of {@link ComponentResourceColumn}, which move the component of a resource into its cell and
- * park it again when the cell goes. Declared as snippets, so they are in the frontend bundle and work under a strict
- * Content Security Policy. {@code $0} is the key of the column.
+ * park it again when the cell goes. {@code $0} is the key of the column.
  */
 @JsDefinition
 interface ComponentResourceColumnSnippets extends JsSnippets {

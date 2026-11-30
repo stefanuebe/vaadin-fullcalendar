@@ -113,6 +113,15 @@ public abstract class AbstractResourceColumn<S extends AbstractResourceColumn<S>
         }
     }
 
+    /**
+     * Picks the snippet method of a callback of {@link JsCallback#of(Class)} for the property. Any other value is
+     * returned as it is.
+     */
+    @SuppressWarnings("unchecked")
+    static <T> T resolveCallback(T value, String property) {
+        return value instanceof JsCallback callback ? (T) JsCallback.forProperty(callback, property) : value;
+    }
+
     @SuppressWarnings("unchecked")
     protected S self() {
         return (S) this;
@@ -125,7 +134,7 @@ public abstract class AbstractResourceColumn<S extends AbstractResourceColumn<S>
      * @return this column
      */
     public S withHeaderContent(ContentValue content) {
-        this.headerContent = content;
+        this.headerContent = resolveCallback(content, "headerContent");
         return self();
     }
 
@@ -180,7 +189,7 @@ public abstract class AbstractResourceColumn<S extends AbstractResourceColumn<S>
      * @return this column
      */
     public S withHeaderClass(ClassNameValue className) {
-        this.headerClass = className;
+        this.headerClass = resolveCallback(className, "headerClass");
         return self();
     }
 
@@ -202,7 +211,7 @@ public abstract class AbstractResourceColumn<S extends AbstractResourceColumn<S>
      * @return this column
      */
     public S withHeaderInnerClass(ClassNameValue className) {
-        this.headerInnerClass = className;
+        this.headerInnerClass = resolveCallback(className, "headerInnerClass");
         return self();
     }
 
@@ -224,7 +233,7 @@ public abstract class AbstractResourceColumn<S extends AbstractResourceColumn<S>
      * @return this column
      */
     public S withHeaderResizerClass(ClassNameValue className) {
-        this.headerResizerClass = className;
+        this.headerResizerClass = resolveCallback(className, "headerResizerClass");
         return self();
     }
 
@@ -287,7 +296,7 @@ public abstract class AbstractResourceColumn<S extends AbstractResourceColumn<S>
      * @return this column
      */
     public S withCellClass(ClassNameValue className) {
-        this.cellClass = className;
+        this.cellClass = resolveCallback(className, "cellClass");
         return self();
     }
 
@@ -309,7 +318,7 @@ public abstract class AbstractResourceColumn<S extends AbstractResourceColumn<S>
      * @return this column
      */
     public S withCellInnerClass(ClassNameValue className) {
-        this.cellInnerClass = className;
+        this.cellInnerClass = resolveCallback(className, "cellInnerClass");
         return self();
     }
 

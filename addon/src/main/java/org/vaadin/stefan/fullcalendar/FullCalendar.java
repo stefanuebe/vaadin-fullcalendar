@@ -927,9 +927,8 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
 
     /**
      * Adds a native, client side event listener for all entries, as {@link #addEntryNativeEventListener(String, String)}
-     * does. The callback may be a snippet, see {@link JsCallback}, so the listener works under a strict Content
-     * Security Policy. A callback of {@link JsCallback#of(Class)} takes the snippet method named like the event, for
-     * instance {@code mouseover}.
+     * does. The callback may be a snippet, see {@link JsCallback}. A callback of {@link JsCallback#of(Class)} takes
+     * the snippet method named like the event, for instance {@code mouseover}.
      * <p>
      * The listener is called with {@code this} set to the entry element, as any DOM event listener. A snippet reads
      * {@code info} of the mount, as the string form does, when its method declares it with
@@ -964,8 +963,7 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
      * <p>
      * The client composes them into one function, see {@code createEntryDidMount} in {@code full-calendar.ts}. It
      * assigns the id first, calls the user callback next and registers the native listeners last. This lets the user
-     * callback override the default id by reassigning {@code info.el.id}. No JavaScript is compiled from a string for
-     * the id and the listener registration, so they work under a strict Content Security Policy.
+     * callback override the default id by reassigning {@code info.el.id}.
      * <p>
      * When only the user callback is set, its marker JSON is returned. Returns {@code null} only when all three layers
      * are empty.

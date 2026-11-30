@@ -42,6 +42,27 @@ public class ResourceTest {
 
         @JsExpression("return function() { };")
         JsFunction headerWillUnmount();
+
+        @JsExpression("return function() { return 'content'; };")
+        JsFunction headerContent();
+
+        @JsExpression("return function() { return 'content'; };")
+        JsFunction cellContent();
+
+        @JsExpression("return function() { return 'a'; };")
+        JsFunction headerClass();
+
+        @JsExpression("return function() { return 'a'; };")
+        JsFunction headerInnerClass();
+
+        @JsExpression("return function() { return 'a'; };")
+        JsFunction headerResizerClass();
+
+        @JsExpression("return function() { return 'a'; };")
+        JsFunction cellClass();
+
+        @JsExpression("return function() { return 'a'; };")
+        JsFunction cellInnerClass();
     }
 
     @Test
@@ -60,6 +81,18 @@ public class ResourceTest {
         Assertions.assertEquals(JsCallback.of(snippets.cellWillUnmount()), column.getCellWillUnmount());
         Assertions.assertEquals(JsCallback.of(snippets.headerDidMount()), column.getHeaderDidMount());
         Assertions.assertEquals(JsCallback.of(snippets.headerWillUnmount()), column.getHeaderWillUnmount());
+
+        column.withHeaderContent(callback).withCellContent(callback)
+                .withHeaderClass(callback).withHeaderInnerClass(callback).withHeaderResizerClass(callback)
+                .withCellClass(callback).withCellInnerClass(callback);
+        Assertions.assertEquals(JsCallback.of(snippets.headerContent()), column.getHeaderContent());
+        Assertions.assertEquals(JsCallback.of(snippets.cellContent()), column.getCellContent());
+        Assertions.assertEquals(JsCallback.of(snippets.headerClass()), column.getHeaderClass());
+        Assertions.assertEquals(JsCallback.of(snippets.headerInnerClass()), column.getHeaderInnerClass());
+        Assertions.assertEquals(JsCallback.of(snippets.headerResizerClass()), column.getHeaderResizerClass());
+        Assertions.assertEquals(JsCallback.of(snippets.cellClass()), column.getCellClass());
+        Assertions.assertEquals(JsCallback.of(snippets.cellInnerClass()), column.getCellInnerClass());
+        Assertions.assertTrue(column.toJson().get("cellContent").has("__jsSnippet"));
     }
 
     public static final String DEFAULT_STRING = "test";

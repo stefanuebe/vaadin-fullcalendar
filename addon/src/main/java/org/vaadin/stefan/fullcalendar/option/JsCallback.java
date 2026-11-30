@@ -40,12 +40,11 @@ import java.util.Objects;
  * <p>
  * A callback comes in two forms:
  * <ul>
- *     <li><b>A string</b>, {@link #of(String)}. The client compiles it with {@code new Function}. A Content Security
- *     Policy without {@code unsafe-eval}, such as the one of Vaadin's
- *     {@code vaadin.content-security-policy=strict}, does not allow that, and the browser refuses the callback.</li>
+ *     <li><b>A string</b>, {@link #of(String)}.</li>
  *     <li><b>A snippet</b>, {@link #of(Class)} or {@link #of(JsFunction)}. Its JavaScript is declared in an interface
- *     annotated with {@link JsDefinition}, which Vaadin's build puts into the frontend bundle. Nothing is compiled
- *     from a string, so it works under a strict Content Security Policy as well.</li>
+ *     annotated with {@link JsDefinition}, which Vaadin's build puts into the frontend bundle. Use it under a strict
+ *     Content Security Policy, such as Vaadin's {@code vaadin.content-security-policy=strict}, which refuses a
+ *     string.</li>
  * </ul>
  * <p>
  * A snippet method returns {@link JsFunction} and takes the function as its {@link JsExpression}, after
@@ -123,9 +122,6 @@ public final class JsCallback implements ClassNameValue, ContentValue, CssSelect
      * The function string is passed to the browser as-is. No syntax validation is performed
      * server-side. Syntactically invalid JavaScript will produce a {@code SyntaxError} in the
      * browser console at evaluation time.
-     * <p>
-     * The client compiles the string with {@code new Function}, which a strict Content Security Policy does not allow.
-     * Use {@link #of(Class)} or {@link #of(JsFunction)} there.
      *
      * @param jsFunction the JavaScript function string, or {@code null}/blank to clear
      * @return a new JsCallback, or {@code null} if the input is {@code null} or blank
@@ -244,6 +240,8 @@ public final class JsCallback implements ClassNameValue, ContentValue, CssSelect
 
         Object snippet;
         try {
+            // the interface may be package-private, which makes its public methods inaccessible from here
+            method.setAccessible(true);
             snippet = method.invoke(JsSnippets.of(type));
         } catch (ReflectiveOperationException e) {
             throw new IllegalArgumentException("Cannot get the snippet " + type.getName() + "." + propertyName, e);
