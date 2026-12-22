@@ -146,6 +146,11 @@ base.describe('Component Resource Columns', () => {
 
             // Verify calendar is back
             await expect(page.locator('[data-testid="calendar"]')).toBeVisible();
+            // The component is back in its cell, not left in the hidden container
+            const fieldInCell = page.locator('.fc-datagrid-cell[data-resource-id="res-a"] [data-testid="textfield-res-a"]')
+                .locator('input');
+            await expect(fieldInCell).toBeVisible();
+            await expect(fieldInCell).toHaveValue('Remember me');
 
             // Read state — value should be preserved
             await page.click('#btn-read-state');
