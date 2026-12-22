@@ -108,6 +108,22 @@ base.describe('Detach / Reattach — State Preservation', () => {
         await expect(page.locator('.fc-daygrid-week-number').first()).toBeVisible({ timeout: 10000 });
     });
 
+    base('option set while detached wins over its value from before the detach (#498)', async ({ page }) => {
+        await expect(page.locator('.fc-daygrid-week-number').first()).toBeVisible();
+
+        // Set while attached, then set to another value while detached
+        await clickButton(page, 'btn-week-numbers-on');
+        await clickButton(page, 'btn-detach');
+        await expect(page.locator('#calendar-container .fc')).toHaveCount(0, { timeout: 5000 });
+        await clickButton(page, 'btn-week-numbers-off');
+
+        await clickButton(page, 'btn-reattach');
+        await page.waitForSelector('.fc-event', { timeout: 5000 });
+        await waitForVaadin(page);
+
+        await expect(page.locator('.fc-daygrid-week-number')).toHaveCount(0, { timeout: 10000 });
+    });
+
     base('click listener works after detach/reattach', async ({ page }) => {
         // Click entry before detach
         await expect(page.locator('#click-count')).toHaveText('0');

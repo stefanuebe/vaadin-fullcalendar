@@ -28,6 +28,7 @@ import java.util.Locale;
  *   <li>Navigated date is preserved (not reset to initialDate)</li>
  *   <li>Options are restored (e.g. locale, editable)</li>
  *   <li>Event listeners still work after reattach</li>
+ *   <li>An option set while detached wins over the value set before the detach (#498)</li>
  * </ul>
  * <p>
  * Route: /test/detach-reattach
@@ -78,8 +79,13 @@ public class DetachReattachTestView extends VerticalLayout {
         switchViewBtn.setId("btn-switch-view");
         Button navigateNextBtn = new Button("Navigate Next");
         navigateNextBtn.setId("btn-navigate-next");
+        Button weekNumbersOnBtn = new Button("Week numbers on");
+        weekNumbersOnBtn.setId("btn-week-numbers-on");
+        Button weekNumbersOffBtn = new Button("Week numbers off");
+        weekNumbersOffBtn.setId("btn-week-numbers-off");
 
-        HorizontalLayout buttons = new HorizontalLayout(detachBtn, reattachBtn, hideBtn, showBtn, switchViewBtn, navigateNextBtn);
+        HorizontalLayout buttons = new HorizontalLayout(detachBtn, reattachBtn, hideBtn, showBtn, switchViewBtn, navigateNextBtn,
+                weekNumbersOnBtn, weekNumbersOffBtn);
         add(buttons);
 
         // --- Calendar ---
@@ -141,6 +147,8 @@ public class DetachReattachTestView extends VerticalLayout {
         showBtn.addClickListener(e -> calendar.setVisible(true));
         switchViewBtn.addClickListener(e -> calendar.changeView(CalendarViewImpl.TIME_GRID_WEEK));
         navigateNextBtn.addClickListener(e -> calendar.next());
+        weekNumbersOnBtn.addClickListener(e -> calendar.setOption(FullCalendar.Option.WEEK_NUMBERS, true));
+        weekNumbersOffBtn.addClickListener(e -> calendar.setOption(FullCalendar.Option.WEEK_NUMBERS, false));
     }
 
     private static Span label(String text) {
