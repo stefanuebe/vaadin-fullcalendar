@@ -38,9 +38,14 @@ export class FullCalendarScheduler extends FullCalendar {
     }
 
     protected initCalendar() {
+        if (this.createdCalendar()) {
+            // The calendar exists already. Parking now would pull the components out of their cells.
+            return;
+        }
         // FullCalendar's first render replaces the element's content, which removes the component column
-        // elements the server attached before. Park them and put them back into the component container.
-        const parked = Array.from(this.querySelectorAll(':scope > [data-rc-resource-id]'));
+        // elements the server attached before. Park them and put them back into the component container. Some may
+        // already be in the container, when returnAllComponentsToContainer ran before the calendar existed.
+        const parked = Array.from(this.querySelectorAll('[data-rc-resource-id]'));
         parked.forEach(el => el.remove());
         super.initCalendar();
         const container = this.ensureComponentContainer();
