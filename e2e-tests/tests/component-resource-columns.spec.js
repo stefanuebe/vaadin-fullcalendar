@@ -289,3 +289,25 @@ base.describe('Component Resource Columns', () => {
         });
     });
 });
+
+base.describe('Scheduler with @PreserveOnRefresh (#499)', () => {
+    base('resources and column components are back after a reload', async ({ page }) => {
+        await page.goto('/test/scheduler-preserve-on-refresh');
+        await page.waitForSelector('.fc-timeline', { timeout: 15000 });
+        await waitForVaadin(page);
+
+        const fieldInCell = page.locator('.fc-datagrid-cell[data-resource-id="res-a"] [data-testid="textfield-res-a"]').locator('input');
+        await fieldInCell.fill('Remember me');
+        await fieldInCell.press('Tab');
+        await waitForVaadin(page);
+
+        await page.reload();
+        await page.waitForSelector('.fc-timeline', { timeout: 15000 });
+        await waitForVaadin(page);
+
+        await expect(page.locator('.fc-datagrid-cell[data-resource-id="res-b"]').first()).toContainText('Bob');
+        // the preserved component is back in its cell, with the value from before the reload
+        await expect(fieldInCell).toBeVisible();
+        await expect(fieldInCell).toHaveValue('Remember me');
+    });
+});
