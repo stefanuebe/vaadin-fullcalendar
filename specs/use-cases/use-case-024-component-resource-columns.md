@@ -245,7 +245,7 @@ The check is not `isInitialAttach()`. Flow also reports the move of a view kept 
 
 Executed as three sequential `beforeClientResponse` steps. All three use the synchronous `runWhenAttached` → `beforeClientResponse` pattern, registered in this exact order within the `onAttach()` method body to guarantee FIFO execution:
 
-1. **Step 1** (`super.onAttach()`): The option sync brings the `resourceColumns` option with the auto-generated JS callbacks (`cellDidMount`/`cellWillUnmount`/`cellContent`). A new client element gets them from the element property `initialOptions`. When Flow does not report the attach as initial, `restoreStateFromServer` also restores the current view and date.
+1. **Step 1** (`super.onAttach()`): The option sync brings the `resourceColumns` option with the auto-generated JS callbacks (`cellDidMount`/`cellWillUnmount`/`cellContent`). A new client element gets them from the element property `initialOptions`. On this reattach, `restoreStateFromServer` also restores the current view and date, and `restoreEventSources` the remote entry sources (#503).
 2. **Step 2** (component re-append, registered in `FullCalendarScheduler.onAttach()` BEFORE Step 3): Re-append all component elements to the calendar element. The hidden container `Element` is a server-side child of the calendar element and comes back with it; the client re-creates it if FullCalendar wiped it (`ensureComponentContainer`).
 3. **Step 3** (`FullCalendarScheduler.onAttach()` → `addResources`, registered AFTER Step 2): Re-adds resources to FullCalendar → FullCalendar renders resource rows → `cellDidMount` fires → components are moved into their cells
 

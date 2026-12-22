@@ -140,6 +140,15 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
     private boolean initialStateSent;
 
     /**
+     * True once the calendar was attached. Every later attach can get a new client element, so it sends the client
+     * state again. {@code AttachEvent.isInitialAttach()} does not tell this, because Flow also reports the move of a
+     * view kept with {@code @PreserveOnRefresh} to a new UI and a client resync as initial attach.
+     * <p>
+     * Package-private for {@link FullCalendarScheduler}, which reads it before {@link #onAttach(AttachEvent)} sets it.
+     */
+    boolean attachedBefore;
+
+    /**
      * The ObjectNode passed to {@link #FullCalendar(ObjectNode)}, kept so the addon-default
      * logic in {@link #postConstruct()} can tell whether the caller already provided a
      * particular option. {@code null} for the no-arg / int-limit constructors.
@@ -344,7 +353,11 @@ public class FullCalendar extends Component implements HasStyle, HasSize {
         optionSyncScheduled = false;
         optionsChanged();
 
-        if(!attachEvent.isInitialAttach()) {
+        // not isInitialAttach(), see attachedBefore. The new client element needs the view, the date and the remote entry
+        // sources too (#503).
+        boolean reattach = attachedBefore;
+        attachedBefore = true;
+        if (reattach) {
             getElement().getNode().runWhenAttached(ui -> {
                 ui.beforeClientResponse(this, executionContext -> {
                     flushOptions();

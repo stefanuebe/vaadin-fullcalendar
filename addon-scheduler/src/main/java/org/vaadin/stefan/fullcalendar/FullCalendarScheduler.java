@@ -59,9 +59,6 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
     private final List<ComponentResourceColumn<?>> activeComponentColumns = new ArrayList<>();
     private Element hiddenContainer;
 
-    /** True once the scheduler was attached. Every later attach sends the resources and column components again. */
-    private boolean attachedBefore;
-
     // --- Batched resource-write pending state (see #231) ---
     // Pending resource ops accumulated within the current server request. All writes
     // (addResources / removeResources / updateResource / removeAllResources) mutate only
@@ -151,18 +148,18 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
 
     @Override
     protected void onAttach(AttachEvent attachEvent) {
-        // Step 1: the option sync, plus restoreStateFromServer when Flow reports no initial attach
+        // read before super.onAttach sets it, see FullCalendar.attachedBefore
+        boolean reattach = attachedBefore;
+
+        // Step 1: the option sync. A reattach also restores the view, the date and the remote entry sources.
         super.onAttach(attachEvent);
 
         // A flush scheduled in another UI is dropped by Flow when the component moves, so a write before the move
         // would leave the guard set and block every later flush. A second registration finds nothing pending.
         resourceFlushScheduled = false;
 
-        // The check is not isInitialAttach(), because Flow also reports the move of a view kept with @PreserveOnRefresh
-        // to a new UI and a client resync as initial attach. The new client element needs the resources and components
-        // too (#499).
-        boolean reattach = attachedBefore;
-        attachedBefore = true;
+        // not isInitialAttach(), see FullCalendar.attachedBefore. The new client element needs the resources and
+        // components too (#499).
         if (reattach) {
             // Step 2: re-append components to calendar element (registered BEFORE Step 3 for FIFO order).
             // Components are appended directly to the calendar element (not the hidden container)
