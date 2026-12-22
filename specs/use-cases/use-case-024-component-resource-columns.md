@@ -207,7 +207,7 @@ Map<String, DatePicker> all = dateCol.getComponents();
 
 ```java
 // Returns ComponentResourceColumn<DatePicker>, not ResourceColumn
-dateColumn.withWidth(160).withGroup(true).withHeaderClass("bold");
+dateColumn.withWidth(160).withHeaderClass("bold");
 ```
 
 The three managed methods (`withCellContent()`, `withCellDidMount()`, `withCellWillUnmount()`) throw `UnsupportedOperationException` — all overloads (String and JsCallback variants, 6 methods total).
@@ -321,6 +321,7 @@ The TypeScript side needs the following new functionality:
 | **`refreshAll()` with no resources** | No-op (safe) |
 | **`refresh()` called while calendar is detached** | Complete no-op — no JS call, no map change. The old component remains in the map and will be re-injected on reattach. The user must call `refresh()` again after reattach if re-creation is needed. Implementation: guard with `boundCalendar.isAttached()` at the top of `refresh()`/`refreshAll()`. |
 | **Duplicate column keys** in `setResourceColumns()` | `IllegalArgumentException("Duplicate column field key: 'xxx'")` — two columns (component or regular) with the same `field` value cause selector collisions and are rejected. |
+| **Component column marked as group column** in `setResourceColumns()` | `IllegalArgumentException("Component column 'xxx' cannot be a group column")` — thrown before any column is unbound, so the columns set before stay (BR-22). |
 
 ---
 
@@ -412,7 +413,7 @@ The TypeScript side needs the following new functionality:
 - [ ] Replacing component columns via second `setResourceColumns()` call cleans up old components and unbinds old columns
 - [ ] `setResourceColumns(List.of())` cleans up everything
 - [ ] Unbound columns can be reused with a different calendar
-- [ ] **Error handling**: Null callback → NPE; callback returns null → ISE; callback returns duplicate → ISE; duplicate column keys → IAE
+- [ ] **Error handling**: Null callback → NPE; callback returns null → ISE; callback returns duplicate → ISE; duplicate column keys → IAE; component column with `withGroup(true)` → IAE
 - [ ] **Callback throws**: Resource added to FullCalendar but no component; `getComponent()` returns empty; `refresh()` skips it
 - [ ] **refreshAll() partial failure**: Continues iterating, applies successful re-creations, throws ISE after completion
 - [ ] **refresh() while detached**: Silently ignored, old component retained
