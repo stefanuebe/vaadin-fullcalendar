@@ -153,17 +153,61 @@ export class FullCalendarScheduler extends FullCalendar {
 
     // ---- Component Resource Column support ----
 
-    returnComponentToContainer(resourceId: string, columnKey: string) {
-        const container = this.querySelector('[data-fc-component-container]');
-        if (!container) return;
-        const escapedId = CSS.escape(resourceId);
-        const component = this.querySelector(
-            `[data-rc-resource-id="${escapedId}"][data-rc-column-key="${columnKey}"]`
-        );
-        if (component) {
-            (component as HTMLElement).style.display = 'none';
-            container.appendChild(component);
+    /**
+     * Removes the elements of destroyed resource column components. Flow does not remove them itself, because they
+     * were moved into a cell or the component container and are no longer direct children of this element. See
+     * ComponentResourceColumn. The new components that replace them are then mounted, see mountComponents.
+     */
+    removeComponents(instanceIds: string[]) {
+        for (const id of instanceIds) {
+            this.querySelector(`[data-rc-instance="${CSS.escape(id)}"]`)?.remove();
         }
+        this.mountComponents();
+    }
+
+    setOptions(options: any = {}) {
+        super.setOptions(options);
+        if ('resourceColumns' in options) {
+            this.mountComponents();
+        }
+    }
+
+    /**
+     * Moves each resource column component into the cell of its resource and column, unless it is already there.
+     * cellDidMount does this for a new cell. FullCalendar keeps the cells of a row by position when the columns
+     * change or the resources are rendered again, so their cellDidMount does not run for a new component, and a
+     * kept cell may now belong to another column.
+     */
+    private mountComponents() {
+        // Before the calendar exists, there are no cells, and cellDidMount mounts the components later. this.calendar
+        // would create the calendar too early, before initWithFunctions brings the callbacks (see full-calendar.ts).
+        const calendar = this.createdCalendar();
+        if (!calendar) {
+            return;
+        }
+
+        const columns: { field?: string, group?: boolean }[] = calendar.getOption('resourceColumns') ?? [];
+        // FullCalendar renders the group columns first, so the cell positions follow this order
+        const ordered = [...columns.filter(c => c.group), ...columns.filter(c => !c.group)];
+        ordered.forEach((column, index) => {
+            if (!column.field) {
+                return;
+            }
+
+            const components = this.querySelectorAll<HTMLElement>(
+                `[data-rc-column-key="${CSS.escape(column.field)}"]`);
+            for (const component of components) {
+                // FC-UPDATE: relies on the resource id and the column position FullCalendar writes on each
+                // datagrid cell. Check that the new library version still writes both.
+                const cell = this.querySelector<HTMLElement>(
+                    `.fc-datagrid-cell[data-resource-id="${CSS.escape(component.dataset.rcResourceId!)}"]`
+                    + `[aria-colindex="${index + 1}"]`);
+                if (cell && !cell.contains(component)) {
+                    (cell.querySelector('.fc-datagrid-cell-cushion') ?? cell).appendChild(component);
+                    component.style.display = '';
+                }
+            }
+        });
     }
 
     returnAllComponentsToContainer() {

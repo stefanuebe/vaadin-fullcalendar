@@ -120,8 +120,110 @@ base.describe('Component Resource Columns', () => {
             await waitForVaadin(page);
             await page.waitForTimeout(500);
 
-            await expect(page.locator('[data-testid="datepicker-res-b"]')).not.toBeVisible();
+            // not.toBeVisible() passes for a component the client only hid, so count the elements
+            await expect(page.locator('[data-rc-resource-id="res-b"]')).toHaveCount(0);
         });
+
+        for (const [name, button] of [
+            ['a resource re-added in the same round trip gets new components', '#btn-replace-resource'],
+            ['a resource re-added after another resource change in the same round trip gets new components',
+                '#btn-add-then-replace-resource'],
+        ]) {
+            base(name, async ({ page }) => {
+                const oldField = page.locator('[data-testid="textfield-res-b"]').locator('input');
+                await oldField.fill('old value');
+                await waitForVaadin(page);
+
+                await page.click(button);
+                await waitForVaadin(page);
+                await page.waitForTimeout(500);
+
+                const field = page.locator('.fc-datagrid-cell[data-resource-id="res-b"] [data-testid="textfield-res-b"]').locator('input');
+                await expect(field).toBeVisible();
+                await expect(field).toHaveValue('');
+                await expect(page.locator('.fc-datagrid-cell[data-resource-id="res-b"] [data-testid="datepicker-res-b"]')).toBeVisible();
+                // one element per component column, the removed ones are gone
+                await expect(page.locator('[data-rc-resource-id="res-b"]')).toHaveCount(2);
+            });
+        }
+
+        base('removing all resources removes all components', async ({ page }) => {
+            await expect(page.locator('[data-testid="datepicker-res-child"]')).toBeVisible();
+
+            await page.click('#btn-remove-all-resources');
+            await waitForVaadin(page);
+
+            // includes the components of the child resource
+            await expect(page.locator('[data-rc-resource-id]')).toHaveCount(0);
+        });
+
+        base('refreshing a resource replaces its component', async ({ page }) => {
+            const oldId = await page.locator('[data-testid="textfield-res-b"]').getAttribute('data-rc-instance');
+
+            await page.click('#btn-refresh-resource');
+            await waitForVaadin(page);
+
+            const notes = page.locator('[data-rc-resource-id="res-b"][data-rc-column-key="notes"]');
+            // wait for the new component first, because the count equals the start state
+            await expect(page.locator('[data-testid="textfield-res-b"]')).not.toHaveAttribute('data-rc-instance', oldId);
+            await expect(notes).toHaveCount(1);
+            await expect(page.locator('.fc-datagrid-cell[data-resource-id="res-b"] [data-testid="textfield-res-b"]')).toBeVisible();
+        });
+
+        base('setting the columns again replaces the components and shows the new ones', async ({ page }) => {
+            const oldId = await page.locator('[data-testid="textfield-res-a"]').getAttribute('data-rc-instance');
+
+            await page.click('#btn-reset-columns');
+            await waitForVaadin(page);
+
+            // wait for the new components first, because the count equals the start state
+            await expect(page.locator('[data-testid="textfield-res-a"]')).not.toHaveAttribute('data-rc-instance', oldId);
+            await expect(page.locator('[data-rc-resource-id="res-a"]')).toHaveCount(2);
+            await expect(page.locator('.fc-datagrid-cell[data-resource-id="res-a"] [data-testid="textfield-res-a"]')).toBeVisible();
+            await expect(page.locator('.fc-datagrid-cell[data-resource-id="res-a"] [data-testid="datepicker-res-a"]')).toBeVisible();
+        });
+
+        base('refreshing all resources replaces all components of the column', async ({ page }) => {
+            const before = await page.locator('[data-rc-column-key="notes"]').count();
+            const oldId = await page.locator('[data-testid="textfield-res-a"]').getAttribute('data-rc-instance');
+
+            await page.click('#btn-refresh-all');
+            await waitForVaadin(page);
+
+            // wait for the new components first, because the count equals the start state
+            await expect(page.locator('[data-testid="textfield-res-a"]')).not.toHaveAttribute('data-rc-instance', oldId);
+            await expect(page.locator('[data-rc-column-key="notes"]')).toHaveCount(before);
+            // every new component sits in a cell, not only the first one
+            await expect(page.locator('.fc-datagrid-cell [data-rc-column-key="notes"]')).toHaveCount(before);
+            // each one in the row of its own resource
+            for (const resourceId of ['res-a', 'res-b', 'res-parent', 'res-child']) {
+                await expect(page.locator(`.fc-datagrid-cell[data-resource-id="${resourceId}"] [data-testid="textfield-${resourceId}"]`))
+                    .toBeVisible();
+            }
+        });
+
+        for (const [button, firstHeader, firstHeaderIndex] of [['#btn-swap-columns', 'Notes', 1], ['#btn-group-column', 'Dept', 0]]) {
+            base(`${button} shows each component under its own header`, async ({ page }) => {
+                const oldId = await page.locator('[data-testid="textfield-res-a"]').getAttribute('data-rc-instance');
+
+                await page.click(button);
+                await waitForVaadin(page);
+
+                await expect(page.locator('[data-testid="textfield-res-a"]')).not.toHaveAttribute('data-rc-instance', oldId);
+                await expect(page.locator('[role="columnheader"]').nth(firstHeaderIndex)).toHaveText(firstHeader);
+                // FullCalendar keeps the cells by position, so the component must follow its column, not its old cell
+                for (const [resourceId, testId, header] of [['res-a', 'textfield-res-a', 'Notes'],
+                    ['res-a', 'datepicker-res-a', 'Deadline'], ['res-b', 'textfield-res-b', 'Notes']]) {
+                    const componentInCell = page.locator(`.fc-datagrid-cell[data-resource-id="${resourceId}"] [data-testid="${testId}"]`);
+                    await expect(componentInCell).toBeVisible();
+                    const component = await componentInCell.boundingBox();
+                    const head = await page.locator('[role="columnheader"]', { hasText: header }).boundingBox();
+                    const center = component.x + component.width / 2;
+                    expect(center).toBeGreaterThan(head.x);
+                    expect(center).toBeLessThan(head.x + head.width);
+                }
+            });
+        }
     });
 
     base.describe('Detach / Reattach', () => {
