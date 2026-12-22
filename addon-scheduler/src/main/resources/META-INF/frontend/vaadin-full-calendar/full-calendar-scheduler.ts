@@ -219,11 +219,6 @@ export class FullCalendarScheduler extends FullCalendar {
             container.appendChild(comp);
         });
     }
-
-    rerenderResources() {
-        // before the calendar exists, there is nothing to render again. It waits for initWithFunctions, see full-calendar.ts
-        this.createdCalendar()?.render();
-    }
 }
 
 customElements.define("vaadin-full-calendar-scheduler", FullCalendarScheduler);
