@@ -371,6 +371,8 @@ public interface Scheduler {
      * }</pre>
      *
      * @param columns list of column definitions; must not be null
+     * @throws IllegalArgumentException when two columns have the same field, or a {@link ComponentResourceAreaColumn}
+     *                                  is a group column
      * @see ResourceAreaColumn
      * @see <a href="https://fullcalendar.io/docs/resourceAreaColumns">FullCalendar resourceAreaColumns</a>
      */
