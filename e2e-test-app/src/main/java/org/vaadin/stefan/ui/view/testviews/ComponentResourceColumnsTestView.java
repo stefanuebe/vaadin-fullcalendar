@@ -33,6 +33,8 @@ import java.util.List;
  *   <li>Refresh, refresh all and setting the columns again show the new components in the cells</li>
  *   <li>Swapped component columns and a group column declared last show each component under its own header</li>
  *   <li>Detach/reattach preserves component state</li>
+ *   <li>A resource added and removed before attach does not create the client calendar early (part of every test's
+ *   setup)</li>
  * </ul>
  * <p>
  * Route: /test/component-resource-columns
@@ -101,6 +103,12 @@ public class ComponentResourceColumnsTestView extends VerticalLayout {
         resParent.addChild(resChild);
 
         calendar.addResources(resA, resB, resParent);
+
+        // Removing a resource before the calendar is in the browser must not create the client calendar early.
+        // The removal of its components reaches the client before the snippet callbacks of the columns do.
+        Resource removedBeforeAttach = new Resource("res-removed", "Removed", null);
+        calendar.addResource(removedBeforeAttach);
+        calendar.removeResource(removedBeforeAttach);
 
         // Entry for visual context
         ResourceEntry entry = new ResourceEntry();

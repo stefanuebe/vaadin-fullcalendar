@@ -355,6 +355,7 @@ The TypeScript side needs the following new functionality:
 | BR-23 | If the callback throws during `addResource()`, the resource is added to FullCalendar but has no component. `getComponent()` returns empty. `refresh()` and `refreshAll()` skip it. Setting the columns again calls the callback again. |
 | BR-24 | `refreshAll()` continues on partial callback failures: successful re-creations are applied, failed ones have no component (the old one is already destroyed). A callback that throws is skipped silently (BR-23). A null or already-attached result counts as a failure. After iteration, an `IllegalStateException` wrapping the first failure is thrown. |
 | BR-25 | `refresh()` / `refreshAll()` called while the calendar is detached are complete no-ops (no JS call, no `beforeClientResponse`, no map change). Guard: `boundCalendar.isAttached()`. The existing components remain and are re-injected on reattach. |
+| BR-26 | Removing a resource before the client calendar exists does not create it. The client call `removeComponents` can arrive before the calendar exists; `mountComponents` then does nothing, and `cellDidMount` mounts the components after the first render. |
 
 ---
 

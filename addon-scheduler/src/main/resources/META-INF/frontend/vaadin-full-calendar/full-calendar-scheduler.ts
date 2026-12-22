@@ -179,7 +179,14 @@ export class FullCalendarScheduler extends FullCalendar {
      * kept cell may now belong to another column.
      */
     private mountComponents() {
-        const columns: { field?: string, group?: boolean }[] = this.calendar.getOption('resourceColumns') ?? [];
+        // Before the calendar exists, there are no cells, and cellDidMount mounts the components later. this.calendar
+        // would create the calendar too early, before initWithFunctions brings the callbacks (see full-calendar.ts).
+        const calendar = this.createdCalendar();
+        if (!calendar) {
+            return;
+        }
+
+        const columns: { field?: string, group?: boolean }[] = calendar.getOption('resourceColumns') ?? [];
         // FullCalendar renders the group columns first, so the cell positions follow this order
         const ordered = [...columns.filter(c => c.group), ...columns.filter(c => !c.group)];
         ordered.forEach((column, index) => {
