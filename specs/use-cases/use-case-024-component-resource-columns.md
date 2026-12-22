@@ -132,7 +132,7 @@ FullCalendarScheduler                     <vaadin-full-calendar-scheduler>
 **Implementation approach:**
 
 - `setResourceAreaColumns()` detects `ComponentResourceAreaColumn` instances via `instanceof`. It unbinds and destroys components of previously active columns, then binds new columns and creates components for all currently registered resources. Updates `activeComponentColumns`.
-- `addResources()` iterates `activeComponentColumns` and calls each column's `createComponent(resource)` for each new resource. Component creation happens immediately (even before attach — Vaadin tracks server-side element tree). Components are appended to the hidden container.
+- `addResources()` iterates `activeComponentColumns` and calls each column's `createComponent(resource)` for each new resource. Component creation happens immediately (even before attach — Vaadin tracks server-side element tree). Components are appended to the calendar element.
 - `removeResources()` iterates `activeComponentColumns` and calls each column's `destroyComponent(resource)` for each removed resource. **This UC also fixes the pre-existing gap in `removeResources()`:** child resources must be recursively removed from `this.resources` map when their parent is removed. This ensures component cleanup and resource map stay consistent.
 - `removeAllResources()` iterates `activeComponentColumns` and calls each column's `destroyAllComponents()`
 - Child resources added via `Resource.addChild()` → `registerResourcesInternally()` must trigger the same creation logic
@@ -146,7 +146,7 @@ FullCalendarScheduler                     <vaadin-full-calendar-scheduler>
 The hidden container `Element` is created **lazily** on the first `setResourceAreaColumns()` call that contains at least one `ComponentResourceAreaColumn`. It is held as a `private Element hiddenContainer` field on `FullCalendarScheduler`.
 
 - **Creation:** `hiddenContainer = new Element("div")` with attribute `data-fc-component-container` and style `display:none`. Appended to the calendar element via `getElement().appendChild(hiddenContainer)`. This works even before `onAttach()` — Vaadin tracks it in the server-side state tree.
-- **Pre-attach:** Components created before attach are appended to the hidden container. Vaadin sends the full subtree on initial attach.
+- **Pre-attach:** Components created before attach are appended to the calendar element. Vaadin sends the full subtree on initial attach.
 - **Reattach:** The same `hiddenContainer` field survives detach. On reattach (Step 2), it is re-appended to the calendar element, followed by all component elements. Vaadin re-creates the DOM from the server-side state.
 - **Not re-created:** The container is created once and reused across column replacements and detach/reattach cycles.
 
@@ -218,14 +218,14 @@ The three managed methods (`withCellContent()`, `withCellDidMount()`, `withCellW
 | Event | Action |
 |-------|--------|
 | `setResourceAreaColumns()` | Bind column to calendar, create components for all currently registered resources |
-| `setResourceAreaColumns()` (replacing) | Unbind old columns, destroy old components, bind new columns, create new components |
+| `setResourceAreaColumns()` (replacing) | Unbind old columns, destroy old components, bind new columns, create new components. The client removes the old elements and moves the new components into their cells, also after a column reorder |
 | `setResourceAreaColumns(List.of())` | Unbind all columns, destroy all components, remove FC option |
-| `addResource(res)` | Create component for `res`, append to hidden container, FC picks it up on next render |
-| `removeResource(res)` | Remove component from map (incl. children recursively), detach from Vaadin tree |
-| `removeAllResources()` | Destroy all components from all active component columns |
+| `addResource(res)` | Create component for `res`, append to the calendar element, FC's `cellDidMount` moves it into the cell |
+| `removeResource(res)` | Remove component from map (incl. children recursively), detach from Vaadin tree. `removeComponents` removes its element in the browser |
+| `removeAllResources()` | Destroy all components from all active component columns. `removeComponents` removes their elements in the browser |
 | `updateResource(res)` | Component is NOT re-created (update only changes FC display props). Use `refresh(res)` if component must change. |
-| `refreshAll()` | Client-side: return all teleported components. Server-side: destroy all, re-create. Then trigger FC resource re-render to fire `cellDidMount`. |
-| `refresh(resource)` | Client-side: return teleported component. Server-side: destroy + re-create. No-op if resource not registered. |
+| `refreshAll()` | Server-side: destroy all, re-create. Client-side: `removeComponents` removes the old elements and moves each new one into its cell. Then triggers an FC render. |
+| `refresh(resource)` | Server-side: destroy + re-create. Client-side: `removeComponents` removes the old element and moves the new one into its cell. No-op if resource not registered. |
 | FC view change | `cellWillUnmount` → move back; `cellDidMount` → move to new cell |
 | Calendar `detach` | `onDetach()` calls JS to return all teleported components to hidden container. Components kept in server-side map. |
 | Calendar `reattach` | Hidden container re-appended, then components re-appended to it; FC `cellDidMount` re-injects them |
@@ -306,23 +306,17 @@ The TypeScript side needs the following new functionality:
 
 4. **cellContent suppression**: Auto-set to `function() { return { domNodes: [] } }` to prevent FC from rendering any default content in the cell.
 
-5. **`returnComponentToContainer(resourceId, columnKey)` method**: New callable method on the TS web component. Finds a teleported component by its data attributes (using `CSS.escape()` on `resourceId`) and moves it back to the hidden container. Called by server-side `refresh()` before component replacement.
+5. **`removeComponents(instanceIds)` method**: Callable method on the TS web component. Each component element carries a unique `data-rc-instance` attribute, set by the server on creation. Whenever the server destroys components (resource removed, all resources removed, columns replaced, `refresh()`, `refreshAll()`), it calls this method with their instance ids. Flow cannot remove these elements itself, because they are no longer direct children of the calendar element. The method removes exactly those elements, so a new component of the same resource and column stays. Then it moves each component into the cell of its resource and column (`mountComponents`). The client does the same after the server set new columns (`setOption('resourceAreaColumns', ...)`). FullCalendar keeps the cells of a row by position, so `cellDidMount` does not run again for a kept cell, and after a column reorder a kept cell belongs to another column. The cell is found by its position among the resource cells of the row (`.fc-datagrid-cell.fc-resource`, with the resource id). Group columns are skipped when counting, because their cells are not resource cells.
 
 6. **`returnAllComponentsToContainer()` method**: New callable method on the TS web component. Uses a **flat `querySelectorAll('[data-rc-resource-id]')` on the calendar element** (NOT per-cell queries) to find ALL teleported components regardless of their current DOM position — they may be in FC cells, in the hidden container, or in limbo if FC has partially destroyed cells. Moves each found element back to the hidden container.
 
-7. **`rerenderResources()` method**: New callable method on the TS web component. One-liner: `this._calendar.render()`. Forces FC to unmount and remount all resource cells, triggering `cellDidMount` for each. Called by `refreshAll()` after server-side component re-creation.
+7. **`rerenderResources()` method**: New callable method on the TS web component. One-liner: `this._calendar.render()`. Called by `refreshAll()` after server-side component re-creation. It does not remount cells FC keeps, so the new components reach their cells through `mountComponents`.
 
-### Refresh and Server-Side Re-Append Safety
+### Refresh and removal on the client
 
-**Problem:** When `refresh(resource)` is called, the component may currently be teleported into an FC cell. If the server calls `removeChild` + `appendChild` (to replace the component), Vaadin's reconciler would pull the old component out of the FC cell, causing a visual glitch.
+**Problem:** A component that `cellDidMount` moved into a cell, or `cellWillUnmount` into the hidden container, is no longer a direct child of the calendar element. When the server removes it, Flow does not remove it in the browser. It stays in the DOM, and `cellDidMount` would mount it again for a resource re-added with the same id. A new component created by `refresh()`, `refreshAll()` or new columns is appended to the calendar element, and FC keeps the cell, so `cellDidMount` does not move it in. After a column reorder, a kept cell belongs to another column.
 
-**Solution:** `refresh()` must execute a client-side callback FIRST to return the component to the hidden container, THEN perform the server-side destroy/re-create in a `beforeClientResponse` callback. Sequence:
-
-1. `getElement().callJsFunction("returnComponentToContainer", resourceId, columnKey)` — client moves element back
-2. In `beforeClientResponse`: remove old component from map and Vaadin tree, create new one via callback, append to hidden container
-3. FC's next render cycle picks up the new component via `cellDidMount`
-
-**`refreshAll()` additionally triggers an FC resource re-render** via `getElement().callJsFunction("rerenderResources")`. This is a new one-line TS method on the web component (`this._calendar.render()`) that forces FC to unmount and remount all resource cells, firing `cellDidMount` for each. This is cleaner than re-transmitting the entire column JSON via option re-set.
+**Solution:** The server destroys and re-creates in a `beforeClientResponse` callback and calls `removeComponents(instanceIds)` for the destroyed components (client item 5). The client removes the old elements by instance id and moves each component into the cell of its resource and column (`mountComponents`), also after the server set new columns. `refreshAll()` additionally calls `rerenderResources()`.
 
 ### Integration with existing ResourceAreaColumn
 
@@ -341,8 +335,8 @@ The TypeScript side needs the following new functionality:
 |----------|----------|
 | **Null callback** in constructor | `NullPointerException` (constructor parameter annotated `@NonNull`) |
 | **Callback returns null** | `IllegalStateException("Component callback returned null for resource '" + resource.getId() + "'")` — fail fast with clear message |
-| **Callback throws exception** | Exception propagates to caller. If thrown during `addResource()`, the resource is still added to FC but has no component (no entry in the component map). `getComponent(resource)` returns `Optional.empty()` for this resource. `refresh(resource)` retries the callback. |
-| **Callback throws during `refreshAll()`** | Partial failure: `refreshAll()` continues iterating remaining resources, collects all exceptions, then throws an `IllegalStateException` wrapping the first failure after completing the full iteration. Successfully re-created components are in the map; failed ones retain the old component (not destroyed if re-creation fails). |
+| **Callback throws exception** | The exception is caught and not passed to the caller. The resource is still added to FC but has no component (no entry in the component map). `getComponent(resource)` returns `Optional.empty()` for this resource. `refresh(resource)` and `refreshAll()` skip it, because they only re-create existing components. Setting the columns again calls the callback again. |
+| **Callback fails during `refreshAll()`** | A callback that throws is skipped like in `addResource()`. A callback that returns null or an already-attached component is a failure: `refreshAll()` continues with the remaining resources, then throws an `IllegalStateException` wrapping the first failure. Successfully re-created components are in the map. Failed resources have no component, because all old ones are destroyed first. |
 | **Callback returns already-attached component** (same instance for two resources) | `IllegalStateException("Component returned by callback is already attached — each resource must receive a unique component instance")` — detected by checking `component.getParent().isPresent()` before append |
 | **`getComponent(null)`** | `NullPointerException` |
 | **`refresh(null)`** | `NullPointerException` |
@@ -362,7 +356,7 @@ The TypeScript side needs the following new functionality:
 | BR-03 | Components are full Vaadin Flow components — all server-side features (listeners, data binding, validation) work |
 | BR-04 | User must NOT manually set `cellContent`, `cellDidMount`, or `cellWillUnmount` on a `ComponentResourceAreaColumn` — these are managed internally. All 6 overloads of `withCellContent()`, `withCellDidMount()`, `withCellWillUnmount()` (String + JsCallback) throw `UnsupportedOperationException`. |
 | BR-05 | `getComponent(resource)` returns `Optional.empty()` for resources that do not have a component in this column (either not registered in the scheduler, or callback failed during creation) |
-| BR-06 | When a resource is removed, its component is detached from the Vaadin tree (preventing memory leaks). This includes recursive cleanup of child resources. |
+| BR-06 | When a resource is removed, its component is detached from the Vaadin tree and its element removed in the browser through `removeComponents` (preventing memory leaks and a stale component being mounted for a re-added resource with the same id). This includes recursive cleanup of child resources. |
 | BR-07 | `ComponentResourceAreaColumn` and regular `ResourceAreaColumn` can be freely mixed in `setResourceAreaColumns()` |
 | BR-08 | If `setResourceAreaColumns()` is called again, all previous component columns are unbound and their components destroyed. New component columns are bound and components created for all existing resources. |
 | BR-09 | Components must survive FC view changes (e.g., switching from `resourceTimelineDay` to `resourceTimelineWeek`) without losing state |
@@ -374,13 +368,13 @@ The TypeScript side needs the following new functionality:
 | BR-15 | `updateResource()` does NOT re-create the component. The existing component survives resource property changes. Use `refresh(resource)` to force re-creation. |
 | BR-16 | `getComponents()` returns an unmodifiable `Map<String, T>` view keyed by **resource ID** (String). Modifications throw `UnsupportedOperationException`. |
 | BR-17 | Resources added before the calendar is attached to the UI are queued. Components are created when `onAttach()` fires. |
-| BR-18 | `refresh()` / `refreshAll()` must trigger a client-side return-to-container BEFORE server-side component replacement, to avoid Vaadin's reconciler pulling elements from FC cells mid-display. `refreshAll()` additionally triggers an FC resource re-render to fire `cellDidMount`. |
+| BR-18 | After `refresh()`, `refreshAll()` and new columns, every new component sits in the cell of its resource and current column, also when the columns were reordered. `refreshAll()` additionally triggers an FC render. |
 | BR-19 | `removeAllResources()` destroys all components from all active component columns. |
 | BR-20 | The callback must return a non-null, unique (not already attached) component instance per invocation. Violations are detected and throw `IllegalStateException` with a descriptive message. |
 | BR-21 | Columns are unbound when removed from the active set via `setResourceAreaColumns()`. An unbound column can be reused with a different calendar. |
 | BR-22 | `setResourceAreaColumns()` validates that all column `field` keys are unique across the provided list. Duplicate keys throw `IllegalArgumentException`. |
-| BR-23 | If the callback throws during `addResource()`, the resource is added to FC but has no component. `getComponent()` returns empty. `refresh()` retries the callback. |
-| BR-24 | `refreshAll()` continues on partial callback failures: successful re-creations are applied, failed ones retain the old component. After iteration, an `IllegalStateException` wrapping the first failure is thrown. |
+| BR-23 | If the callback throws during `addResource()`, the resource is added to FC but has no component. `getComponent()` returns empty. `refresh()` and `refreshAll()` skip it. Setting the columns again calls the callback again. |
+| BR-24 | `refreshAll()` continues on partial callback failures: successful re-creations are applied, failed ones have no component (the old one is already destroyed). A callback that throws is skipped silently (BR-23). A null or already-attached result counts as a failure. After iteration, an `IllegalStateException` wrapping the first failure is thrown. |
 | BR-25 | `refresh()` / `refreshAll()` called while the calendar is detached are complete no-ops (no JS call, no `beforeClientResponse`, no map change). Guard: `boundCalendar.isAttached()`. The existing components remain and are re-injected on reattach. |
 
 ---
@@ -399,7 +393,7 @@ The TypeScript side needs the following new functionality:
 | Detach/reattach: hidden container DOM is lost on detach | Components no longer visible after reattach | Hidden container Element held as field (survives on server), re-appended in `onAttach()` `beforeClientResponse` |
 | Multiple calendars: DOM selector collisions | Wrong component injected into wrong calendar's cell | Use `info.el.closest('vaadin-full-calendar-scheduler')` — naturally scoped, no global selectors |
 | ComponentResourceAreaColumn shared across calendars | Component belongs to two parents → Vaadin exception | Throw `IllegalStateException` on second bind; document "create separate instances" pattern |
-| Server-side re-append races with teleported position | Vaadin reconciler pulls component from FC cell mid-display | `refresh()` calls client-side `returnComponentToContainer` JS BEFORE server-side re-append (see Architecture section) |
+| Removed component stays in the browser DOM | Leak; a re-added resource with the same id gets the old, disconnected component | `removeComponents` removes the element by its instance id, and `mountComponents` moves the new component into its cell (see *Refresh and removal on the client*) |
 | CSS selector injection via resource IDs | Malicious resource ID breaks querySelector, matches wrong element | All resource IDs escaped with `CSS.escape()` before embedding in attribute selectors. Column keys are server-controlled (baked into generated JS at generation time). |
 | `setResourceAreaColumns()` called with no component columns after previous call had them | Orphaned components, memory leak | Explicitly destroy all components from previous component columns and unbind them when `setResourceAreaColumns()` replaces the column list |
 | Removing parent resource does not clean up child components | Memory leak, stale components in map | `removeResources()` recursively destroys child resource components |
@@ -428,7 +422,7 @@ The TypeScript side needs the following new functionality:
 - [ ] Child resources (added via `Resource.addChild()`) also get components created
 - [ ] `removeAllResources()` destroys all components
 - [ ] `refresh(resource)` destroys and re-creates a single resource's component (state is lost — documented). No-op for unregistered resources.
-- [ ] `refreshAll()` destroys, re-creates all components, and triggers FC re-render to inject them
+- [ ] `refreshAll()` destroys and re-creates all components, moves each new one into its cell, and triggers a render
 - [ ] `updateResource()` does NOT destroy/re-create the component
 - [ ] Component columns and regular columns can be mixed freely
 - [ ] All 6 overloads of `withCellContent()`/`withCellDidMount()`/`withCellWillUnmount()` throw `UnsupportedOperationException`
@@ -439,7 +433,7 @@ The TypeScript side needs the following new functionality:
 - [ ] `setResourceAreaColumns(List.of())` cleans up everything
 - [ ] Unbound columns can be reused with a different calendar
 - [ ] **Error handling**: Null callback → NPE; callback returns null → ISE; callback returns duplicate → ISE; duplicate column keys → IAE
-- [ ] **Callback throws**: Resource added to FC but no component; `getComponent()` returns empty; `refresh()` retries
+- [ ] **Callback throws**: Resource added to FC but no component; `getComponent()` returns empty; `refresh()` skips it
 - [ ] **refreshAll() partial failure**: Continues iterating, applies successful re-creations, throws ISE after completion
 - [ ] **refresh() while detached**: Silently ignored, old component retained
 - [ ] **Detach/Reattach**: `onDetach()` returns teleported components to container; after reattach, components are functional (values preserved, listeners still fire)
