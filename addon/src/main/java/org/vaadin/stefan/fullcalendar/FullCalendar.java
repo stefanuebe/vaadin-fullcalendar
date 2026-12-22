@@ -777,9 +777,13 @@ public class FullCalendar extends Component implements HasStyle, HasSize, HasThe
             options.remove(option);
             serverSideOptions.remove(option);
         } else {
-            if (attached) {
+
+            // onAttach sends options to the client again. A value set while detached has to replace an existing
+            // entry in options, or the older value wins on the next attach (#498).
+            if (attached || options.containsKey(option)) {
                 options.put(option, value);
-            } else {
+            }
+            if (!attached) {
                 initialOptions.put(option, value);
             }
 
