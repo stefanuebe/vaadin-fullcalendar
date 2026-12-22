@@ -147,7 +147,7 @@ The hidden container `Element` is created **lazily** on the first `setResourceAr
 
 - **Creation:** `hiddenContainer = new Element("div")` with attribute `data-fc-component-container` and style `display:none`. Appended to the calendar element via `getElement().appendChild(hiddenContainer)`. This works even before `onAttach()` — Vaadin tracks it in the server-side state tree.
 - **Pre-attach:** Components created before attach are appended to the calendar element. Vaadin sends the full subtree on initial attach.
-- **Reattach:** The same `hiddenContainer` field survives detach. On reattach (Step 2), it is re-appended to the calendar element, followed by all component elements. Vaadin re-creates the DOM from the server-side state.
+- **Reattach:** The same `hiddenContainer` field survives detach and stays a child of the calendar element. On reattach (Step 2), only the component elements are re-appended to the calendar element. When FullCalendar's init wiped the container from the DOM, the client creates a new one (`ensureComponentContainer`).
 - **Not re-created:** The container is created once and reused across column replacements and detach/reattach cycles.
 
 ### Bind / Unbind Mechanism
@@ -228,7 +228,7 @@ The three managed methods (`withCellContent()`, `withCellDidMount()`, `withCellW
 | `refresh(resource)` | Server-side: destroy + re-create. Client-side: `removeComponents` removes the old element and moves the new one into its cell. No-op if resource not registered. |
 | FC view change | `cellWillUnmount` → move back; `cellDidMount` → move to new cell |
 | Calendar `detach` | `onDetach()` calls JS to return all teleported components to hidden container. Components kept in server-side map. |
-| Calendar `reattach` | Hidden container re-appended, then components re-appended to it; FC `cellDidMount` re-injects them |
+| Calendar `reattach` | Components re-appended to the calendar element; FC `cellDidMount` re-injects them |
 | Resources added before `onAttach()` | Queued; components created and appended when calendar attaches |
 
 ### Detach / Reattach
@@ -240,13 +240,15 @@ The existing `onAttach()` pattern in `FullCalendarScheduler` restores resources 
 - The server-side `Map<String, T>` is **preserved** — component instances and their state survive detach
 - The hidden container `Element` object is held as a server-side field and survives detach
 
-**On reattach (`onAttach` with `!isInitialAttach()`):**
+**On reattach (every `onAttach` after the first):**
+
+The check is not `isInitialAttach()`. Flow also reports the move of a view kept with `@PreserveOnRefresh` to a new UI and a client resync as initial attach, and the new client element needs the resources and components too (#499).
 
 Executed as three sequential `beforeClientResponse` steps. All three use the synchronous `runWhenAttached` → `beforeClientResponse` pattern, registered in this exact order within the `onAttach()` method body to guarantee FIFO execution:
 
-1. **Step 1** (`super.onAttach()` → `restoreStateFromServer`): Restores the `resourceAreaColumns` option with the auto-generated JS callbacks (`cellDidMount`/`cellWillUnmount`/`cellContent`)
-2. **Step 2** (component re-append, registered in `FullCalendarScheduler.onAttach()` BEFORE Step 3): Re-append the hidden container `Element` to the calendar element, then re-append all component elements to the hidden container. Both operations in the same `beforeClientResponse` callback. The container element object is the same server-side instance — Vaadin sends a full state diff to re-create the DOM.
-3. **Step 3** (`FullCalendarScheduler.onAttach()` → `addResources`, registered AFTER Step 2): Re-adds resources to FC → FC renders resource rows → `cellDidMount` fires → components are moved from hidden container into cells
+1. **Step 1** (`super.onAttach()` → `restoreStateFromServer`): Restores the options set while attached, the current view and date. Options set before the first attach come back with the element property `initialOptions`. Either way, the `resourceAreaColumns` option arrives with the auto-generated JS callbacks (`cellDidMount`/`cellWillUnmount`/`cellContent`). `restoreEventSources` restores the client-side event sources (#503).
+2. **Step 2** (component re-append, registered in `FullCalendarScheduler.onAttach()` BEFORE Step 3): Re-append all component elements to the calendar element. The hidden container `Element` is a server-side child of the calendar element and comes back with it. The client re-creates it if FullCalendar wiped it (`ensureComponentContainer`).
+3. **Step 3** (`FullCalendarScheduler.onAttach()` → `addResources`, registered AFTER Step 2): Re-adds resources to FC → FC renders resource rows → `cellDidMount` fires → components are moved into their cells
 
 Component state (e.g., DatePicker value, TextField text) is preserved because the Vaadin component instances were never destroyed — Vaadin sends full state via UIDL on reattach.
 
@@ -254,10 +256,10 @@ Component state (e.g., DatePicker value, TextField text) is preserved because th
 
 ```
 Timeline:
-  attach    → components created, appended to hidden container, injected into cells
+  attach    → components created, appended to the calendar element, injected into cells
   onDetach  → JS returns all teleported components to hidden container
   detach    → DOM removed, components still in server-side map
-  reattach  → Step 1: restore options, Step 2: re-append container+components, Step 3: addResources → cellDidMount
+  reattach  → Step 1: restore options, Step 2: re-append components, Step 3: addResources → cellDidMount
 ```
 
 ### Client-Side Implementation (full-calendar-scheduler.ts)
@@ -361,7 +363,7 @@ The TypeScript side needs the following new functionality:
 | BR-09 | Components must survive FC view changes (e.g., switching from `resourceTimelineDay` to `resourceTimelineWeek`) without losing state |
 | BR-10 | The hidden container div is a raw `Element` (not a Vaadin `Component`) — just a DOM parking spot. Created as `new Element("div")`. |
 | BR-11 | A `ComponentResourceAreaColumn` instance is bound to one calendar at a time. Passing it to a second calendar's `setResourceAreaColumns()` while still bound throws `IllegalStateException`. |
-| BR-12 | On calendar detach, `onDetach()` calls `returnAllComponentsToContainer()` JS to return teleported components before DOM removal. Component instances and their state are preserved in the server-side map. On reattach, they are re-appended to the hidden container and re-injected into FC cells via `cellDidMount`. |
+| BR-12 | On calendar detach, `onDetach()` calls `returnAllComponentsToContainer()` JS to return teleported components before DOM removal. Component instances and their state are preserved in the server-side map. On reattach, they are re-appended to the calendar element and moved into FC cells again by `cellDidMount`. |
 | BR-13 | Multiple `FullCalendarScheduler` instances on the same page each maintain independent component pools — no shared state, no cross-calendar interference |
 | BR-14 | JS callbacks use `info.el.closest('vaadin-full-calendar-scheduler')` for DOM traversal — naturally scoped to the owning scheduler element. Resource IDs are escaped with `CSS.escape()` in selectors to prevent injection. |
 | BR-15 | `updateResource()` does NOT re-create the component. The existing component survives resource property changes. Use `refresh(resource)` to force re-creation. |
@@ -389,7 +391,7 @@ The TypeScript side needs the following new functionality:
 | Keyboard event propagation to FC | Enter/Arrow keys in TextField could trigger FC navigation (FC listens at calendar container level) | E2E test for keyboard events in components. FC typically checks `event.target` and skips form elements, but verify per view type. Document as potential issue. |
 | Thread safety — component creation on resource add | Race condition if resources added from background thread | Components are created in the UI access context (same as Vaadin's `access()` pattern). Document that `getComponent()`/`getComponents()` must be called from UI thread only. |
 | Components added before calendar is attached | Components not rendered, `appendChild` has no effect | Queue resource-component creation; flush in `onAttach()` after `super.onAttach()` in `beforeClientResponse` |
-| Detach/reattach: hidden container DOM is lost on detach | Components no longer visible after reattach | Hidden container Element held as field (survives on server), re-appended in `onAttach()` `beforeClientResponse` |
+| Detach/reattach: hidden container DOM is lost on detach | Components no longer visible after reattach | Hidden container Element held as field and server-side child of the calendar element; the client re-creates the container if FC wiped it (`ensureComponentContainer`) |
 | Multiple calendars: DOM selector collisions | Wrong component injected into wrong calendar's cell | Use `info.el.closest('vaadin-full-calendar-scheduler')` — naturally scoped, no global selectors |
 | ComponentResourceAreaColumn shared across calendars | Component belongs to two parents → Vaadin exception | Throw `IllegalStateException` on second bind; document "create separate instances" pattern |
 | Removed component stays in the browser DOM | Leak; a re-added resource with the same id gets the old, disconnected component | `removeComponents` removes the element by its instance id, and `mountComponents` moves the new component into its cell (see *Refresh and removal on the client*) |

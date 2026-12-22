@@ -137,6 +137,15 @@ public class FullCalendar extends Component implements HasStyle, HasSize, HasThe
     // only ever accessed under the Vaadin session lock (all component mutation is), so no extra guarding needed
     private boolean refreshAllEntriesRequested;
 
+    /**
+     * True once the calendar was attached. Every later attach can get a new client element, so it sends the client
+     * state again. {@code AttachEvent.isInitialAttach()} does not tell this, because Flow also reports the move of a
+     * view kept with {@code @PreserveOnRefresh} to a new UI and a client resync as initial attach.
+     * <p>
+     * Package-private for {@link FullCalendarScheduler}, which reads it before {@link #onAttach(AttachEvent)} sets it.
+     */
+    boolean attachedBefore;
+
     private final Map<String, String> customNativeEventsMap = new LinkedHashMap<>();
     private JsCallback userEntryDidMountCallback;
     private boolean autoProvideEntryIdOnClient = true;
@@ -297,7 +306,11 @@ public class FullCalendar extends Component implements HasStyle, HasSize, HasThe
     protected void onAttach(AttachEvent attachEvent) {
         super.onAttach(attachEvent);
 
-        if(!attachEvent.isInitialAttach()) {
+        // not isInitialAttach(), see attachedBefore. The new client element needs the options, the view, the date and
+        // the client-side event sources too (#503).
+        boolean reattach = attachedBefore;
+        attachedBefore = true;
+        if (reattach) {
             getElement().getNode().runWhenAttached(ui -> {
                 ui.beforeClientResponse(this, executionContext -> {
                     // We do not need to set the initial options again as that is handled by Flow automatically.
