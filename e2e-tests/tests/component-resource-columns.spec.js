@@ -215,7 +215,7 @@ base.describe('Component Resource Columns', () => {
     base.describe('Group cells', () => {
         base('cellDidMount ignores a cell without a resource', async ({ page }) => {
             // FullCalendar calls the hook without a resource for cells of group columns. The server rejects a component
-            // group column, but withGroup(true) after setting the columns still reaches the client.
+            // group column. The guard keeps the hook safe if such a cell reaches it anyway.
             const result = await page.evaluate(() => {
                 const calendarEl = document.querySelector('vaadin-full-calendar-scheduler');
                 const column = calendarEl.calendar.getOption('resourceAreaColumns').find(c => c.field === 'notes');

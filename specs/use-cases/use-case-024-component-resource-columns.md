@@ -208,7 +208,7 @@ Map<String, DatePicker> all = dateCol.getComponents();
 
 ```java
 // Returns ComponentResourceAreaColumn<DatePicker>, not ResourceAreaColumn
-dateColumn.withWidth("160px").withGroup(true).withHeaderClassNames("bold");
+dateColumn.withWidth("160px").withHeaderClassNames("bold");
 ```
 
 The three managed methods (`withCellContent()`, `withCellDidMount()`, `withCellWillUnmount()`) throw `UnsupportedOperationException` — all overloads (String and JsCallback variants, 6 methods total).
@@ -342,6 +342,7 @@ The TypeScript side needs the following new functionality:
 | **`refreshAll()` with no resources** | No-op (safe) |
 | **`refresh()` called while calendar is detached** | Complete no-op — no JS call, no map change. The old component remains in the map and will be re-injected on reattach. The user must call `refresh()` again after reattach if re-creation is needed. Implementation: guard with `boundCalendar.isAttached()` at the top of `refresh()`/`refreshAll()`. |
 | **Duplicate column keys** in `setResourceAreaColumns()` | `IllegalArgumentException("Duplicate column field key: 'xxx'")` — two columns (component or regular) with the same `field` value cause selector collisions and are rejected. |
+| **Component column marked as group column** in `setResourceAreaColumns()` | `IllegalArgumentException("Component column 'xxx' cannot be a group column")` — thrown before any column is unbound, so the columns set before stay (BR-22). |
 
 ---
 
@@ -370,7 +371,7 @@ The TypeScript side needs the following new functionality:
 | BR-19 | `removeAllResources()` destroys all components from all active component columns. |
 | BR-20 | The callback must return a non-null, unique (not already attached) component instance per invocation. Violations are detected and throw `IllegalStateException` with a descriptive message. |
 | BR-21 | Columns are unbound when removed from the active set via `setResourceAreaColumns()`. An unbound column can be reused with a different calendar. |
-| BR-22 | `setResourceAreaColumns()` validates that all column `field` keys are unique across the provided list. Duplicate keys throw `IllegalArgumentException`. A `ComponentResourceAreaColumn` marked as group column (`withGroup(true)`) also throws `IllegalArgumentException`, because a group cell belongs to a group of resources and has no resource for `cellDidMount` (#492). The `cellDidMount` callback also ignores a cell without a resource, which covers a column marked with `withGroup(true)` after the columns were set. |
+| BR-22 | `setResourceAreaColumns()` validates that all column `field` keys are unique across the provided list. Duplicate keys throw `IllegalArgumentException`. A `ComponentResourceAreaColumn` marked as group column (`withGroup(true)`) also throws `IllegalArgumentException`, because a group cell belongs to a group of resources and has no resource for `cellDidMount` (#492). The `cellDidMount` callback also ignores a cell without a resource, so a group cell that reaches it anyway causes no script error. |
 | BR-23 | If the callback throws during `addResource()`, the resource is added to FC but has no component. `getComponent()` returns empty. `refresh()` and `refreshAll()` skip it. Setting the columns again calls the callback again. |
 | BR-24 | `refreshAll()` continues on partial callback failures: successful re-creations are applied, failed ones have no component (the old one is already destroyed). A callback that throws is skipped silently (BR-23). A null or already-attached result counts as a failure. After iteration, an `IllegalStateException` wrapping the first failure is thrown. |
 | BR-25 | `refresh()` / `refreshAll()` called while the calendar is detached are complete no-ops (no JS call, no map change). Guard: `boundCalendar.isAttached()`. The existing components remain and are re-injected on reattach. |
@@ -430,7 +431,7 @@ The TypeScript side needs the following new functionality:
 - [ ] Replacing component columns via second `setResourceAreaColumns()` call cleans up old components and unbinds old columns
 - [ ] `setResourceAreaColumns(List.of())` cleans up everything
 - [ ] Unbound columns can be reused with a different calendar
-- [ ] **Error handling**: Null callback → NPE; callback returns null → ISE; callback returns duplicate → ISE; duplicate column keys → IAE
+- [ ] **Error handling**: Null callback → NPE; callback returns null → ISE; callback returns duplicate → ISE; duplicate column keys → IAE; component column with `withGroup(true)` → IAE
 - [ ] **Callback throws**: Resource added to FC but no component; `getComponent()` returns empty; `refresh()` skips it
 - [ ] **refreshAll() partial failure**: Continues iterating, applies successful re-creations, throws ISE after completion
 - [ ] **refresh() while detached**: Silently ignored, old component retained
