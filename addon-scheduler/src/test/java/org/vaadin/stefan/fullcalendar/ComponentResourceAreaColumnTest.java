@@ -399,6 +399,28 @@ public class ComponentResourceAreaColumnTest {
     }
 
     @Test
+    void testComponentColumnAsGroupColumnThrowsIAEAndKeepsTheColumnsSetBefore() {
+        var column = new ComponentResourceAreaColumn<Span>("status", resource -> new Span());
+        calendar.setResourceAreaColumns(List.of(column));
+
+        var groupColumn = new ComponentResourceAreaColumn<Span>("notes", resource -> new Span()).withGroup(true);
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> calendar.setResourceAreaColumns(List.of(new ResourceAreaColumn("title"), groupColumn)));
+
+        Assertions.assertTrue(column.isBound());
+        Assertions.assertFalse(groupColumn.isBound());
+    }
+
+    @Test
+    void testGroupedColumnNextToComponentColumnIsAccepted() {
+        var column = new ComponentResourceAreaColumn<Span>("status", resource -> new Span());
+
+        calendar.setResourceAreaColumns(List.of(new ResourceAreaColumn("department").withGroup(true), column));
+
+        Assertions.assertTrue(column.isBound());
+    }
+
+    @Test
     void testDuplicateColumnFieldKeysThrowsIAE() {
         var col1 = new ResourceAreaColumn("samefield", "Header 1");
         var col2 = new ResourceAreaColumn("samefield", "Header 2");

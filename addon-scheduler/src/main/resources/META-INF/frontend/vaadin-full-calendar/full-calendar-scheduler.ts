@@ -198,10 +198,6 @@ export class FullCalendarScheduler extends FullCalendar {
             container.appendChild(comp);
         });
     }
-
-    rerenderResources() {
-        this.calendar.render();
-    }
 }
 
 customElements.define("vaadin-full-calendar-scheduler", FullCalendarScheduler);

@@ -35,7 +35,8 @@ import java.util.*;
  * <p>
  * The {@code cellContent}, {@code cellDidMount}, and {@code cellWillUnmount} properties are
  * managed internally and cannot be set manually — calling any of those {@code withXxx()} methods
- * throws {@link UnsupportedOperationException}.
+ * throws {@link UnsupportedOperationException}. The column cannot be a group column, because each component belongs
+ * to one resource: setting the columns fails for a component column marked with {@code withGroup(true)}.
  * <p>
  * Example:
  * <pre>{@code
@@ -207,20 +208,23 @@ public class ComponentResourceAreaColumn<T extends Component> extends ResourceAr
     }
 
     /**
-     * Returns an unmodifiable view of all resource-component mappings, keyed by resource ID.
+     * Returns an unmodifiable copy of all resource-component mappings, keyed by resource ID. It does not follow later
+     * changes, so the caller can refresh components while iterating over it.
      *
      * @return unmodifiable map
      */
     public Map<String, T> getComponents() {
-        return Collections.unmodifiableMap(components);
+        return Collections.unmodifiableMap(new LinkedHashMap<>(components));
     }
 
     /**
-     * Destroys and re-creates the component for a single resource. The old component state is lost.
+     * Destroys and re-creates the component for a single resource right away. The old component state is lost.
      * <p>
-     * No-op if the resource is not registered or if the calendar is not attached.
+     * No-op if the resource has no component, for example because it is not registered or its callback threw, or
+     * if the calendar is not attached. If the callback throws, the resource has no component afterwards.
      *
      * @param resource the resource to refresh; must not be null
+     * @throws IllegalStateException when the callback returned null or an already attached component
      */
     public void refresh(@NonNull Resource resource) {
         if (boundCalendar == null || !boundCalendar.isAttached()) {
@@ -231,19 +235,20 @@ public class ComponentResourceAreaColumn<T extends Component> extends ResourceAr
         }
 
         // The client moves the new component into its cell, see removeComponents in the client
-        boundCalendar.getElement().getNode().runWhenAttached(ui ->
-                ui.beforeClientResponse(boundCalendar, ctx -> {
-                    destroyComponent(resource);
-                    createComponent(resource);
-                }));
+        destroyComponent(resource);
+        createComponent(resource);
     }
 
     /**
-     * Destroys and re-creates all components. Component state is lost for all resources.
-     * Continues on partial callback failures; throws {@link IllegalStateException} after
-     * completing iteration if any callback failed.
+     * Destroys and re-creates all components right away. Component state is lost for all resources.
+     * <p>
+     * A resource whose callback throws gets no component. A callback that returns null or an already attached
+     * component is a failure: the remaining resources still get their components, and the first failure is thrown
+     * afterwards.
      * <p>
      * No-op if the calendar is not attached.
+     *
+     * @throws IllegalStateException when a callback returned null or an already attached component
      */
     public void refreshAll() {
         if (boundCalendar == null || !boundCalendar.isAttached()) {
@@ -254,33 +259,28 @@ public class ComponentResourceAreaColumn<T extends Component> extends ResourceAr
         }
 
         // The client moves each new component into its cell, see removeComponents in the client
-        boundCalendar.getElement().getNode().runWhenAttached(ui ->
-                ui.beforeClientResponse(boundCalendar, ctx -> {
-                    // Snapshot resource IDs before clearing
-                    List<String> resourceIds = new ArrayList<>(components.keySet());
-                    destroyAllComponents();
+        List<String> resourceIds = new ArrayList<>(components.keySet());
+        destroyAllComponents();
 
-                    RuntimeException firstFailure[] = {null};
-                    for (String resourceId : resourceIds) {
-                        boundCalendar.getResourceById(resourceId).ifPresent(resource -> {
-                            try {
-                                createComponent(resource);
-                            } catch (RuntimeException e) {
-                                if (firstFailure[0] == null) {
-                                    firstFailure[0] = e;
-                                }
-                            }
-                        });
-                    }
+        RuntimeException firstFailure = null;
+        for (String resourceId : resourceIds) {
+            Optional<Resource> resource = boundCalendar.getResourceById(resourceId);
+            if (resource.isEmpty()) {
+                continue;
+            }
 
-                    boundCalendar.getElement().callJsFunction("rerenderResources");
+            try {
+                createComponent(resource.get());
+            } catch (RuntimeException e) {
+                if (firstFailure == null) {
+                    firstFailure = e;
+                }
+            }
+        }
 
-                    if (firstFailure[0] != null) {
-                        throw new IllegalStateException(
-                                "One or more component callbacks failed during refreshAll()",
-                                firstFailure[0]);
-                    }
-                }));
+        if (firstFailure != null) {
+            throw new IllegalStateException("One or more component callbacks failed during refreshAll()", firstFailure);
+        }
     }
 
     // ---- Fluent method overrides (covariant return types) ----
@@ -417,6 +417,8 @@ public class ComponentResourceAreaColumn<T extends Component> extends ResourceAr
 
         json.set("cellDidMount", JsCallback.of(
                 "function(info) {" +
+                // a cell of a resource group has no resource and gets no component
+                "  if (!info.resource) return;" +
                 "  var calendarEl = info.el.closest('vaadin-full-calendar-scheduler');" +
                 "  if (!calendarEl) return;" +
                 "  var resourceId = CSS.escape(info.resource.id);" +
