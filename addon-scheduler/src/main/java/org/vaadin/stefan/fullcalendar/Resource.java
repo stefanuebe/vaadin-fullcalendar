@@ -482,7 +482,7 @@ public class Resource implements Serializable {
      * @see <a href="https://fullcalendar.io/docs/eventAllow">FullCalendar eventAllow</a>
      */
     public void setEntryAllow(JsCallback callback) {
-        this.eventAllow = callback;
+        this.eventAllow = JsCallback.forProperty(callback, "entryAllow");
     }
 
     /**

@@ -43,6 +43,8 @@ public class AutoProvideEntryIdOnClientTestView extends VerticalLayout {
         calendar.getElement().setAttribute("data-testid", "calendar");
         calendar.changeView(CalendarViewImpl.DAY_GRID_MONTH);
         calendar.options().setInitialDate(LocalDate.of(2025, 3, 3));
+        // entries can be dragged, so the spec can check that the drag preview gets no id
+        calendar.options().setEditable(true);
 
         Entry simple = new Entry("simple");
         simple.setTitle("Simple");

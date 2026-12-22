@@ -1,6 +1,11 @@
 package org.vaadin.stefan.fullcalendar;
 
+import com.vaadin.flow.dom.JsFunction;
+import com.vaadin.flow.js.JsDefinition;
+import com.vaadin.flow.js.JsExpression;
+import com.vaadin.flow.js.JsSnippets;
 import org.vaadin.stefan.fullcalendar.option.JsCallback;
+import org.vaadin.stefan.fullcalendar.option.ResourceColumn;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.vaadin.stefan.fullcalendar.dataprovider.InMemoryEntryProvider;
@@ -19,6 +24,76 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 public class ResourceTest {
+
+    /** Named like the properties of the scheduler setters that take a callback. */
+    @JsDefinition
+    public interface SchedulerSetterSnippets extends JsSnippets {
+        @JsExpression("return function() { return true; };")
+        JsFunction entryAllow();
+
+        @JsExpression("return function() { };")
+        JsFunction cellDidMount();
+
+        @JsExpression("return function() { };")
+        JsFunction cellWillUnmount();
+
+        @JsExpression("return function() { };")
+        JsFunction headerDidMount();
+
+        @JsExpression("return function() { };")
+        JsFunction headerWillUnmount();
+
+        @JsExpression("return function() { return 'content'; };")
+        JsFunction headerContent();
+
+        @JsExpression("return function() { return 'content'; };")
+        JsFunction cellContent();
+
+        @JsExpression("return function() { return 'a'; };")
+        JsFunction headerClass();
+
+        @JsExpression("return function() { return 'a'; };")
+        JsFunction headerInnerClass();
+
+        @JsExpression("return function() { return 'a'; };")
+        JsFunction headerResizerClass();
+
+        @JsExpression("return function() { return 'a'; };")
+        JsFunction cellClass();
+
+        @JsExpression("return function() { return 'a'; };")
+        JsFunction cellInnerClass();
+    }
+
+    @Test
+    void ofClass_schedulerSetters_takeTheMethodNamedLikeTheirProperty() {
+        JsCallback callback = JsCallback.of(SchedulerSetterSnippets.class);
+        SchedulerSetterSnippets snippets = JsSnippets.of(SchedulerSetterSnippets.class);
+
+        Resource resource = new Resource();
+        resource.setEntryAllow(callback);
+        Assertions.assertEquals(JsCallback.of(snippets.entryAllow()), resource.getEntryAllow());
+
+        var column = new ResourceColumn("field")
+                .withCellDidMount(callback).withCellWillUnmount(callback)
+                .withHeaderDidMount(callback).withHeaderWillUnmount(callback);
+        Assertions.assertEquals(JsCallback.of(snippets.cellDidMount()), column.getCellDidMount());
+        Assertions.assertEquals(JsCallback.of(snippets.cellWillUnmount()), column.getCellWillUnmount());
+        Assertions.assertEquals(JsCallback.of(snippets.headerDidMount()), column.getHeaderDidMount());
+        Assertions.assertEquals(JsCallback.of(snippets.headerWillUnmount()), column.getHeaderWillUnmount());
+
+        column.withHeaderContent(callback).withCellContent(callback)
+                .withHeaderClass(callback).withHeaderInnerClass(callback).withHeaderResizerClass(callback)
+                .withCellClass(callback).withCellInnerClass(callback);
+        Assertions.assertEquals(JsCallback.of(snippets.headerContent()), column.getHeaderContent());
+        Assertions.assertEquals(JsCallback.of(snippets.cellContent()), column.getCellContent());
+        Assertions.assertEquals(JsCallback.of(snippets.headerClass()), column.getHeaderClass());
+        Assertions.assertEquals(JsCallback.of(snippets.headerInnerClass()), column.getHeaderInnerClass());
+        Assertions.assertEquals(JsCallback.of(snippets.headerResizerClass()), column.getHeaderResizerClass());
+        Assertions.assertEquals(JsCallback.of(snippets.cellClass()), column.getCellClass());
+        Assertions.assertEquals(JsCallback.of(snippets.cellInnerClass()), column.getCellInnerClass());
+        Assertions.assertTrue(column.toJson().get("cellContent").has("__jsSnippet"));
+    }
 
     public static final String DEFAULT_STRING = "test";
     public static final String DEFAULT_ID = DEFAULT_STRING + 1;

@@ -205,13 +205,29 @@ public class ComponentResourceColumnTest {
     // ---- Cell content and its hooks ----
 
     @Test
-    void testToJsonWritesItsOwnCellContentAndHooks() {
+    void testToJsonWritesItsOwnCellContentAndHooks_asSnippetsWithTheColumnKey() {
         ObjectNode json = new ComponentResourceColumn<Span>("col", resource -> new Span()).toJson();
 
-        Assertions.assertTrue(json.get("cellContent").get("__jsCallback").asString().contains("domNodes"));
-        Assertions.assertTrue(json.get("cellDidMount").get("__jsCallback").asString().contains("data-rc-column-key"));
-        Assertions.assertTrue(
-                json.get("cellWillUnmount").get("__jsCallback").asString().contains("data-rc-column-key"));
+        for (String key : List.of("cellContent", "cellDidMount", "cellWillUnmount")) {
+            JsCallback callback = JsCallback.fromMarkerJson(json.get(key));
+            Assertions.assertTrue(callback.isSnippet(), key + " must work under a strict Content Security Policy");
+        }
+        assertHooksTakeTheColumnKey(json, "col");
+    }
+
+    /**
+     * The hooks are snippets with the column key as parameter. Two snippets are equal when method and parameters are,
+     * so the hooks equal those of another column with the same key and differ from those of a column with another key.
+     */
+    private static void assertHooksTakeTheColumnKey(ObjectNode json, String columnKey) {
+        ObjectNode sameKey = new ComponentResourceColumn<Span>(columnKey, resource -> new Span()).toJson();
+        ObjectNode otherKey = new ComponentResourceColumn<Span>(columnKey + "-other", resource -> new Span()).toJson();
+        for (String hook : List.of("cellDidMount", "cellWillUnmount")) {
+            JsCallback callback = JsCallback.fromMarkerJson(json.get(hook));
+            Assertions.assertEquals(JsCallback.fromMarkerJson(sameKey.get(hook)), callback, hook);
+            Assertions.assertNotEquals(JsCallback.fromMarkerJson(otherKey.get(hook)), callback,
+                    hook + " should pass the column key");
+        }
     }
 
     /** The column writes the cell content and its hooks itself, and its chain keeps the type through the base. */
@@ -236,33 +252,11 @@ public class ComponentResourceColumnTest {
         Assertions.assertEquals("deadline", json.get("field").asString());
         Assertions.assertEquals("Deadline", json.get("headerContent").asString());
 
-        // auto-generated cellContent
+        // auto-generated cell content and hooks
         Assertions.assertTrue(json.has("cellContent"), "should have cellContent");
-        ObjectNode cellContent = (ObjectNode) json.get("cellContent");
-        Assertions.assertTrue(cellContent.has("__jsCallback"), "cellContent should be a JsCallback marker");
-        Assertions.assertTrue(cellContent.get("__jsCallback").asString().contains("domNodes"));
-
-        // auto-generated cellDidMount
         Assertions.assertTrue(json.has("cellDidMount"), "should have cellDidMount");
-        ObjectNode cellDidMount = (ObjectNode) json.get("cellDidMount");
-        Assertions.assertTrue(cellDidMount.has("__jsCallback"), "cellDidMount should be a JsCallback marker");
-        String didMountJs = cellDidMount.get("__jsCallback").asString();
-        Assertions.assertTrue(didMountJs.contains("vaadin-full-calendar-scheduler"),
-                "should use correct element tag");
-        Assertions.assertTrue(didMountJs.contains("data-rc-resource-id"),
-                "should reference component data attribute");
-        Assertions.assertTrue(didMountJs.contains("CSS.escape"),
-                "should escape resource IDs");
-        Assertions.assertTrue(didMountJs.contains("deadline"),
-                "should contain the column key");
-
-        // auto-generated cellWillUnmount
         Assertions.assertTrue(json.has("cellWillUnmount"), "should have cellWillUnmount");
-        ObjectNode cellWillUnmount = (ObjectNode) json.get("cellWillUnmount");
-        Assertions.assertTrue(cellWillUnmount.has("__jsCallback"), "cellWillUnmount should be a JsCallback marker");
-        String willUnmountJs = cellWillUnmount.get("__jsCallback").asString();
-        Assertions.assertTrue(willUnmountJs.contains("vaadin-full-calendar-scheduler"),
-                "should use correct element tag");
+        assertHooksTakeTheColumnKey(json, "deadline");
     }
 
     @Test

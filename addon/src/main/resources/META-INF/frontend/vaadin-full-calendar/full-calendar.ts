@@ -88,8 +88,109 @@ const REMOTE_ENTRY_EVENT_NAMES: Record<string, string> = {
 };
 
 /**
- * Recursively walks a value and evaluates any JsCallback markers.
- * A JsCallback marker is an object with a {@code __jsCallback} string property.
+ * Assigns id="entry-<entryId>" to the start segment of a rendered entry, with a "-<resourceId>" suffix when the
+ * entry is assigned to more than one resource (Scheduler resource views). Drag previews (mirrors) and non-start
+ * segments of multi-day entries are skipped, so the id stays unique. See FullCalendar#setAutoProvideEntryIdOnClient.
+ */
+function assignEntryId(info: any) {
+    if (info.el?.classList?.contains('fc-event-mirror') || !info.event.id || !info.isStart) {
+        return;
+    }
+
+    // The Scheduler plugin patches EventApi.getResources even for plain calendars when it is loaded. Its body
+    // throws for entries that were never set up with resources, which then are plain entries.
+    let resources: any[] = [];
+    try {
+        resources = info.event.getResources?.() ?? [];
+    } catch (e) {
+        resources = [];
+    }
+    const resourceId = info.el.closest?.('[data-resource-id]')?.getAttribute('data-resource-id');
+    info.el.id = resources.length > 1 && resourceId
+        ? `entry-${info.event.id}-${resourceId}`
+        : `entry-${info.event.id}`;
+}
+
+/**
+ * Turns a JsCallback marker into a producer of the function or value it stands for. Returns undefined for a value
+ * that is no marker. The producer is called with the "this" and the arguments the place of the callback defines,
+ * named by parameterNames for a string. Most places call it once without arguments. The native entry listeners call
+ * it on each mount with the info of the mount, see createEntryDidMount.
+ * <p>
+ * A string marker ({@code __jsCallback}) is compiled with new Function, which a Content Security Policy without
+ * unsafe-eval refuses. Only that callback is missing then, and the calendar still renders. A snippet marker
+ * ({@code __jsSnippet}) holds the producer itself: Flow resolved the snippet as a parameter of a declared call, which
+ * put it into the marker (FullCalendarJs on the server). Its body is the expression of the snippet method,
+ * "return function(...) {...}", with the parameters of the method bound. Nothing is compiled from a string.
+ * See ADR 0006.
+ */
+function resolveProducer(value: any, parameterNames: string[] = []): ((...args: any[]) => any) | undefined {
+    if (typeof value.__jsCallback === 'string') {
+        try {
+            return new Function(...parameterNames, "return " + value.__jsCallback) as (...args: any[]) => any;
+        } catch (e) {
+            if (!(e instanceof EvalError)) {
+                throw e;
+            }
+            console.error('FullCalendar: the Content Security Policy refuses the JsCallback string. '
+                + 'Declare the callback as a snippet, see JsCallback.', e);
+            return () => undefined;
+        }
+    }
+
+    if (typeof value.__jsSnippet === 'function') {
+        return value.__jsSnippet;
+    }
+
+    return undefined;
+}
+
+/**
+ * Calls a producer of resolveProducer. A producer that throws, for instance a snippet written as a function body
+ * instead of "return function(...) {...}", yields undefined, so only that callback is missing.
+ */
+function produceSafely(produce: ((...args: any[]) => any) | undefined, thisArg: any, args: any[]): any {
+    try {
+        return produce?.apply(thisArg, args);
+    } catch (e) {
+        console.error('FullCalendar: a JsCallback could not be created. A snippet has to return the function, as in '
+            + '"return function(info) {...}".', e);
+        return undefined;
+    }
+}
+
+/**
+ * Creates the eventDidMount function from the value FullCalendar#buildEntryDidMount composes: it assigns the entry
+ * id, calls the user callback and registers the native entry listeners, in that order.
+ * <p>
+ * A listener is created on each mount. It gets the info of the mount as "info" and the calendar as "this", so it can
+ * read the entry the element belongs to. The listener itself is not bound and gets the entry element as "this", as
+ * any DOM listener.
+ */
+function createEntryDidMount(composed: any, getCalendar: () => Calendar | undefined) {
+    const user = composed.user ? evaluateCallbacks(composed.user, getCalendar) : undefined;
+    const listeners = Object.entries(composed.listeners ?? {})
+        .map(([eventName, marker]) => [eventName, resolveProducer(marker, ['info'])] as [string, any]);
+
+    return function (this: any, info: any) {
+        if (composed.autoId) {
+            assignEntryId(info);
+        }
+        if (typeof user === 'function') {
+            user.apply(this, arguments);
+        }
+        listeners.forEach(([eventName, produce]) => {
+            const listener = produceSafely(produce, getCalendar() ?? this, [info]);
+            if (listener) {
+                info.el.addEventListener(eventName, listener);
+            }
+        });
+    };
+}
+
+/**
+ * Recursively walks a value and evaluates any JsCallback markers, as string ({@code __jsCallback}) or as snippet
+ * ({@code __jsSnippet}), see {@link resolveProducer}.
  * <p>
  * A callback that evaluates to a function is called with the calendar as "this". The calendar is looked up at
  * call time, because it does not exist yet while the initial options are evaluated. The library already calls
@@ -106,9 +207,13 @@ const REMOTE_ENTRY_EVENT_NAMES: Record<string, string> = {
 export function evaluateCallbacks(value: any, getCalendar: () => Calendar | undefined): any {
     if (value == null || typeof value !== 'object') return value;
 
-    // JsCallback marker object — evaluate the function string
-    if (typeof value.__jsCallback === 'string') {
-        const callback = new Function("return " + value.__jsCallback)();
+    if (value.__entryDidMount != null && typeof value.__entryDidMount === 'object') {
+        return createEntryDidMount(value.__entryDidMount, getCalendar);
+    }
+
+    const produce = resolveProducer(value);
+    if (produce) {
+        const callback = produceSafely(produce, undefined, []);
         if (typeof callback !== 'function') {
             return callback;
         }
@@ -218,7 +323,9 @@ export class FullCalendar extends HTMLElement {
     }
 
     connectedCallback() {
-        if (!this._calendar) {
+        // with snippet callbacks in the initial options, initWithFunctions (FullCalendarJs on the server) brings them
+        // and creates the calendar
+        if (!this._calendar && !(this.initialOptions as any).__awaitFunctions) {
             this.initCalendar();
         }
         try {
@@ -634,7 +741,7 @@ export class FullCalendar extends HTMLElement {
      * @private
      */
     protected initEventProviderCallbacks() {
-        const callback = (info: any, successCallback: any, failureCallback: any) => {
+        const fetchEntries = (info: any, successCallback: any, failureCallback: any) => {
 
             if (this.prefetchEnabled) {
                 let rangeUnit = (this.calendar?.view as any)?.getCurrentData()?.dateProfile?.currentRangeUnit;
@@ -650,8 +757,14 @@ export class FullCalendar extends HTMLElement {
                 } else {
                     let getter: (() => number) | undefined = undefined;
                     let setter: ((amount: number) => any) | undefined = undefined;
+                    let amount = 1;
 
                     switch (rangeUnit) {
+                        case 'week':
+                            getter = Date.prototype.getDate;
+                            setter = Date.prototype.setDate;
+                            amount = 7;
+                            break;
                         case 'day':
                             getter = Date.prototype.getDate;
                             setter = Date.prototype.setDate;
@@ -667,8 +780,8 @@ export class FullCalendar extends HTMLElement {
                     }
 
                     if (setter && getter) {
-                        setter.call(info.start, getter.call(info.start) - 1);
-                        setter.call(info.end, getter.call(info.end) + 1);
+                        setter.call(info.start, getter.call(info.start) - amount);
+                        setter.call(info.end, getter.call(info.end) + amount);
                     }
                 }
             }
@@ -689,6 +802,20 @@ export class FullCalendar extends HTMLElement {
                 failureCallback(error?.message || "Failed to fetch entries");
             })
         };
+        // FullCalendar calls the events function while it computes its next state, so on a view change the view
+        // still holds the range unit of the previous view. A microtask later it holds the committed state. When several
+        // fetches start in one go, the earlier ones may use the unit of the latest view, but FullCalendar drops their
+        // results anyway, as it only takes the result of a source's latest fetch.
+        // FC-UPDATE: check that the view still reports the range unit of the fetched view a microtask later
+        const callback = (info: any, successCallback: any, failureCallback: any) =>
+            queueMicrotask(() => {
+                try {
+                    fetchEntries(info, successCallback, failureCallback);
+                } catch (error: any) {
+                    console.error("Failed to fetch entries from server:", error);
+                    failureCallback(error?.message || "Failed to fetch entries");
+                }
+            });
         this.calendar?.setOption("events", callback);
     }
 
@@ -789,8 +916,12 @@ export class FullCalendar extends HTMLElement {
     private evaluateOption(key: string, value: any, handlers: Record<string, any>): any {
         const callback = evaluateCallbacks(value, this.createdCalendar);
         const handler = handlers[key];
-        if (value?.__afterClientHandler !== true || typeof handler !== 'function' || typeof callback !== 'function') {
+        if (value?.__afterClientHandler !== true || typeof handler !== 'function') {
             return callback;
+        }
+        if (typeof callback !== 'function') {
+            // the callback was refused or is missing in the bundle, the add-on's handler stays
+            return handler;
         }
         const chained = function (this: any, ...args: any[]) {
             handler.apply(this, args);
@@ -1158,6 +1289,14 @@ export class FullCalendar extends HTMLElement {
 
     refetchEvents() {
         this.calendar?.refetchEvents();
+    }
+
+    refetchEventSource(sourceId: string) {
+        this.calendar?.getEventSourceById(sourceId)?.refetch();
+    }
+
+    unselect() {
+        this.calendar?.unselect();
     }
 
     get calendar(): Calendar{

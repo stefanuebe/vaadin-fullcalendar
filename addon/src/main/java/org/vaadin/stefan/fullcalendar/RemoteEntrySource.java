@@ -312,7 +312,7 @@ public abstract class RemoteEntrySource<S extends RemoteEntrySource<S>> implemen
      * @return this
      */
     public S withAllow(JsCallback callback) {
-        this.allow = callback;
+        this.allow = JsCallback.forProperty(callback, "allow");
         return self();
     }
 
@@ -332,7 +332,7 @@ public abstract class RemoteEntrySource<S extends RemoteEntrySource<S>> implemen
      * @return this
      */
     public S withSuccess(JsCallback callback) {
-        this.success = callback;
+        this.success = JsCallback.forProperty(callback, "success");
         return self();
     }
 
@@ -353,7 +353,7 @@ public abstract class RemoteEntrySource<S extends RemoteEntrySource<S>> implemen
      * @return this
      */
     public S withFailure(JsCallback callback) {
-        this.failure = callback;
+        this.failure = JsCallback.forProperty(callback, "failure");
         return self();
     }
 
@@ -373,7 +373,7 @@ public abstract class RemoteEntrySource<S extends RemoteEntrySource<S>> implemen
      * @return this
      */
     public S withEventDataTransform(JsCallback callback) {
-        this.eventDataTransform = callback;
+        this.eventDataTransform = JsCallback.forProperty(callback, "eventDataTransform");
         return self();
     }
 

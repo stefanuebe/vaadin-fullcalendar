@@ -1,0 +1,52 @@
+package org.vaadin.stefan.ui.view.testviews;
+
+import com.vaadin.flow.component.button.Button;
+import com.vaadin.flow.component.html.H2;
+import com.vaadin.flow.component.orderedlayout.VerticalLayout;
+import com.vaadin.flow.router.PreserveOnRefresh;
+import com.vaadin.flow.router.Route;
+import org.vaadin.stefan.fullcalendar.CalendarViewImpl;
+import org.vaadin.stefan.fullcalendar.FullCalendar;
+import org.vaadin.stefan.fullcalendar.JsonFeedEntrySource;
+import org.vaadin.stefan.fullcalendar.option.Timezone;
+import org.vaadin.stefan.ui.layouts.TestLayout;
+import org.vaadin.stefan.ui.menu.MenuItem;
+
+import java.time.LocalDate;
+import java.util.Locale;
+
+/**
+ * Test view for a calendar that the browser creates again on a reload. The view keeps its components on a refresh.
+ * The browser then gets a new calendar element, which needs the current view, the date and the remote entry sources
+ * again (#503).
+ * <p>
+ * The calendar shows the week of 2025-03-09 with a remote entry from a JSON feed on 2025-03-12. The button "Next"
+ * navigates one week on, the button "Month" switches to the month view.
+ * <p>
+ * Route: /test/calendar-preserve-on-refresh
+ */
+@PreserveOnRefresh
+@Route(value = "calendar-preserve-on-refresh", layout = TestLayout.class)
+@MenuItem(label = "Calendar Preserve On Refresh")
+public class CalendarPreserveOnRefreshTestView extends VerticalLayout {
+
+    public CalendarPreserveOnRefreshTestView() {
+        setSizeFull();
+        add(new H2("Calendar Preserve On Refresh"));
+
+        FullCalendar calendar = new FullCalendar();
+        calendar.options().setLocale(Locale.ENGLISH);
+        calendar.options().setInitialDate(LocalDate.of(2025, 3, 10));
+        calendar.options().setInitialView(CalendarViewImpl.TIME_GRID_WEEK);
+        calendar.options().setTimeZone(Timezone.UTC);
+        calendar.addRemoteEntrySource(new JsonFeedEntrySource("/test-data/remote-entries.json").withId("feed"));
+
+        Button next = new Button("Next", e -> calendar.next());
+        next.setId("btn-next");
+        Button month = new Button("Month", e -> calendar.changeView(CalendarViewImpl.DAY_GRID_MONTH));
+        month.setId("btn-month");
+
+        add(next, month, calendar);
+        setFlexGrow(1, calendar);
+    }
+}

@@ -119,7 +119,7 @@ public class Draggable implements Serializable {
      * @return this instance for chaining
      */
     public Draggable withEventDataCallback(JsCallback callback) {
-        this.eventDataCallback = callback;
+        this.eventDataCallback = JsCallback.forProperty(callback, "eventDataCallback");
         return this;
     }
 }

@@ -20,7 +20,8 @@ import java.time.LocalDate;
  * <ul>
  *   <li>The entryDidMount callback fires and sets {@code data-did-mount="true"} on the entry element</li>
  *   <li>A native click listener registered via {@code addEntryNativeEventListener} fires on click
- *       and increments a visible counter</li>
+ *       and increments a visible counter. It reads {@code info} of the mount and shows the entry title in
+ *       {@code #clicked-title}</li>
  *   <li>Both the user callback and the native listener work when the callback is set via
  *       {@code options().setEntryDidMount(…)}, which the calendar merges with the native listener</li>
  * </ul>
@@ -44,6 +45,10 @@ public class NativeEventListenerTestView extends VerticalLayout {
         clickCounter.setId("click-count");
         add(clickCounter);
 
+        Span clickedTitle = new Span();
+        clickedTitle.setId("clicked-title");
+        add(clickedTitle);
+
         FullCalendar calendar = new FullCalendar();
 
         // Fix date for reproducible tests
@@ -56,13 +61,23 @@ public class NativeEventListenerTestView extends VerticalLayout {
         entry.setAllDay(true);
         calendar.setEntryProvider(EntryProvider.inMemoryFrom(entry));
 
+        // a typed callback of an option the add-on has its own handler for. Under a policy that refuses it, the
+        // add-on's handler stays, see strict-csp.spec.js
+        calendar.options().setViewDidMount(JsCallback.of("function(info) { }"));
+        Span viewMounted = new Span();
+        viewMounted.setId("view-mounted");
+        add(viewMounted);
+        calendar.addViewSkeletonRenderedListener(event -> viewMounted.setText("mounted"));
+
         calendar.options().setEntryDidMount(
                 JsCallback.of("function(info) { info.el.setAttribute('data-did-mount', 'true'); }"));
 
         // Native click listener — increments the visible counter element
         calendar.addEntryNativeEventListener("click",
                 "e => { var el = document.getElementById('click-count'); " +
-                "el.textContent = String(parseInt(el.textContent || '0') + 1); }");
+                "el.textContent = String(parseInt(el.textContent || '0') + 1); " +
+                // the listener reads the info of the mount, as the wiki shows
+                "document.getElementById('clicked-title').textContent = info.event.title; }");
 
         add(calendar);
         setFlexGrow(1, calendar);

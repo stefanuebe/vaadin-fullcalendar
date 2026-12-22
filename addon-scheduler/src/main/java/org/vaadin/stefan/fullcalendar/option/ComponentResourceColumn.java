@@ -17,11 +17,13 @@
 package org.vaadin.stefan.fullcalendar.option;
 
 import org.vaadin.stefan.fullcalendar.FullCalendarScheduler;
+import org.vaadin.stefan.fullcalendar.JsonFactory;
 import org.vaadin.stefan.fullcalendar.Resource;
 import org.vaadin.stefan.fullcalendar.FullCalendarSchedulerOptions;
 import com.vaadin.flow.component.Component;
 import com.vaadin.flow.function.SerializableFunction;
 import lombok.NonNull;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.Serializable;
@@ -37,7 +39,9 @@ import java.util.*;
  * via {@code cellDidMount} / {@code cellWillUnmount} lifecycle hooks.
  * <p>
  * The column writes {@code cellContent}, {@code cellDidMount} and {@code cellWillUnmount} itself, so it has no
- * methods to set them. The other settings come from {@link AbstractResourceColumn}.
+ * methods to set them. The other settings come from {@link AbstractResourceColumn}. The column cannot be a group
+ * column, because each component belongs to one resource: setting the columns fails for a component column marked
+ * with {@code withGroup(true)}.
  * <p>
  * Example:
  * <pre>{@code
@@ -61,6 +65,9 @@ import java.util.*;
  * @see FullCalendarSchedulerOptions#setResourceColumns(java.util.List)
  */
 public class ComponentResourceColumn<T extends Component> extends AbstractResourceColumn<ComponentResourceColumn<T>> {
+
+    /** Holds a unique id per component instance, so the client can remove exactly that element. */
+    private static final String INSTANCE_ATTRIBUTE = "data-rc-instance";
 
     private final SerializableFunction<Resource, T> componentFactory;
     private final Map<String, T> components = new LinkedHashMap<>();
@@ -197,6 +204,8 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
 
         component.getElement().setAttribute("data-rc-resource-id", id);
         component.getElement().setAttribute("data-rc-column-key", getField());
+        // identifies this instance on the client, see removeComponents
+        component.getElement().setAttribute(INSTANCE_ATTRIBUTE, UUID.randomUUID().toString());
         component.getElement().getStyle().set("display", "none");
 
         if (boundCalendar != null) {
@@ -214,15 +223,35 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
         Objects.requireNonNull(resource);
         T component = components.remove(resource.getId());
         if (component != null) {
-            component.getElement().removeFromParent();
+            removeComponents(List.of(component));
         }
     }
 
     private void destroyAllComponents() {
-        for (T component : components.values()) {
+        removeComponents(components.values());
+        components.clear();
+    }
+
+    /**
+     * Removes the components on the server and in the browser. Flow alone cannot remove them in the browser, because
+     * cellDidMount and cellWillUnmount moved them into a cell or the hidden container, so they are no longer direct
+     * children of the calendar element, where Flow expects them. A component left in a cell or the container would be
+     * mounted again for a resource re-added with the same id. The client finds each element by its instance attribute,
+     * so a new component of the same resource and column is kept.
+     */
+    private void removeComponents(Collection<T> removed) {
+        if (removed.isEmpty()) {
+            return;
+        }
+
+        ArrayNode instanceIds = JsonFactory.createArray();
+        for (T component : removed) {
+            instanceIds.add(component.getElement().getAttribute(INSTANCE_ATTRIBUTE));
             component.getElement().removeFromParent();
         }
-        components.clear();
+        if (boundCalendar != null) {
+            boundCalendar.getElement().callJsFunction("removeComponents", instanceIds);
+        }
     }
 
     /**
@@ -236,20 +265,23 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
     }
 
     /**
-     * Returns an unmodifiable view of all resource-component mappings, keyed by resource ID.
+     * Returns an unmodifiable copy of all resource-component mappings, keyed by resource ID. It does not follow later
+     * changes, so the caller can refresh components while iterating over it.
      *
      * @return unmodifiable map
      */
     public Map<String, T> getComponents() {
-        return Collections.unmodifiableMap(components);
+        return Collections.unmodifiableMap(new LinkedHashMap<>(components));
     }
 
     /**
-     * Destroys and re-creates the component for a single resource. The old component state is lost.
+     * Destroys and re-creates the component for a single resource right away. The old component state is lost.
      * <p>
-     * No-op if the resource is not registered or if the calendar is not attached.
+     * No-op if the resource has no component, for example because it is not registered or its callback threw, or
+     * if the calendar is not attached. If the callback throws, the resource has no component afterwards.
      *
      * @param resource the resource to refresh; must not be null
+     * @throws IllegalStateException when the callback returned null or an already attached component
      */
     public void refresh(@NonNull Resource resource) {
         if (boundCalendar == null || !boundCalendar.isAttached()) {
@@ -259,24 +291,21 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
             return;
         }
 
-        // Step 1: client-side return to container
-        boundCalendar.getElement().callJsFunction("returnComponentToContainer",
-                resource.getId(), getField());
-
-        // Step 2: server-side destroy + re-create in beforeClientResponse
-        boundCalendar.getElement().getNode().runWhenAttached(ui ->
-                ui.beforeClientResponse(boundCalendar, ctx -> {
-                    destroyComponent(resource);
-                    createComponent(resource);
-                }));
+        // The client moves the new component into its cell, see removeComponents in the client
+        destroyComponent(resource);
+        createComponent(resource);
     }
 
     /**
-     * Destroys and re-creates all components. Component state is lost for all resources.
-     * Continues on partial callback failures; throws {@link IllegalStateException} after
-     * completing iteration if any callback failed.
+     * Destroys and re-creates all components right away. Component state is lost for all resources.
+     * <p>
+     * A resource whose callback throws gets no component. A callback that returns null or an already attached
+     * component is a failure: the remaining resources still get their components, and the first failure is thrown
+     * afterwards.
      * <p>
      * No-op if the calendar is not attached.
+     *
+     * @throws IllegalStateException when a callback returned null or an already attached component
      */
     public void refreshAll() {
         if (boundCalendar == null || !boundCalendar.isAttached()) {
@@ -286,38 +315,29 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
             return;
         }
 
-        // Step 1: client-side return all to container
-        boundCalendar.getElement().callJsFunction("returnAllComponentsToContainer");
+        // The client moves each new component into its cell, see removeComponents in the client
+        List<String> resourceIds = new ArrayList<>(components.keySet());
+        destroyAllComponents();
 
-        // Step 2: server-side destroy all + re-create in beforeClientResponse
-        boundCalendar.getElement().getNode().runWhenAttached(ui ->
-                ui.beforeClientResponse(boundCalendar, ctx -> {
-                    // Snapshot resource IDs before clearing
-                    List<String> resourceIds = new ArrayList<>(components.keySet());
-                    destroyAllComponents();
+        RuntimeException firstFailure = null;
+        for (String resourceId : resourceIds) {
+            Optional<Resource> resource = boundCalendar.getResourceById(resourceId);
+            if (resource.isEmpty()) {
+                continue;
+            }
 
-                    RuntimeException firstFailure[] = {null};
-                    for (String resourceId : resourceIds) {
-                        boundCalendar.getResourceById(resourceId).ifPresent(resource -> {
-                            try {
-                                createComponent(resource);
-                            } catch (RuntimeException e) {
-                                if (firstFailure[0] == null) {
-                                    firstFailure[0] = e;
-                                }
-                            }
-                        });
-                    }
+            try {
+                createComponent(resource.get());
+            } catch (RuntimeException e) {
+                if (firstFailure == null) {
+                    firstFailure = e;
+                }
+            }
+        }
 
-                    // Step 3: trigger FC re-render
-                    boundCalendar.getElement().callJsFunction("rerenderResources");
-
-                    if (firstFailure[0] != null) {
-                        throw new IllegalStateException(
-                                "One or more component callbacks failed during refreshAll()",
-                                firstFailure[0]);
-                    }
-                }));
+        if (firstFailure != null) {
+            throw new IllegalStateException("One or more component callbacks failed during refreshAll()", firstFailure);
+        }
     }
 
     @Override
@@ -327,47 +347,10 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
         // the cell content and its hooks move the component of the resource into the cell
         String columnKey = getField();
 
-        json.set("cellContent", JsCallback.of(
-                "function() { return { domNodes: [] } }"
-        ).toMarkerJson());
-
-        json.set("cellDidMount", JsCallback.of(
-                "function(info) {" +
-                "  var calendarEl = info.el.closest('vaadin-full-calendar-scheduler');" +
-                "  if (!calendarEl) return;" +
-                "  var resourceId = CSS.escape(info.resource.id);" +
-                // Search the entire calendar element for the component (it may be a direct
-                // child of the calendar element or parked in the hidden container)
-                "  var component = calendarEl.querySelector(" +
-                "    '[data-rc-resource-id=\"' + resourceId + '\"][data-rc-column-key=\"" + columnKey + "\"]'" +
-                "  );" +
-                "  if (component) {" +
-                // Inject into FC's cell cushion (the content area inside the cell frame)
-                // so the component sits alongside/replacing the cell text, not below the frame
-                "    var cushion = info.el.querySelector('.fc-datagrid-cell-cushion');" +
-                "    var target = cushion || info.el;" +
-                "    target.appendChild(component);" +
-                "    component.style.display = '';" +
-                "  }" +
-                "}"
-        ).toMarkerJson());
-
-        json.set("cellWillUnmount", JsCallback.of(
-                "function(info) {" +
-                "  var calendarEl = info.el.closest('vaadin-full-calendar-scheduler');" +
-                "  if (!calendarEl) return;" +
-                "  var container = calendarEl.querySelector('[data-fc-component-container]');" +
-                "  if (!container) return;" +
-                // Search within the entire cell (component may be in cushion or directly in td)
-                "  var component = info.el.querySelector(" +
-                "    '[data-rc-resource-id][data-rc-column-key=\"" + columnKey + "\"]'" +
-                "  );" +
-                "  if (component) {" +
-                "    component.style.display = 'none';" +
-                "    container.appendChild(component);" +
-                "  }" +
-                "}"
-        ).toMarkerJson());
+        ComponentResourceColumnSnippets snippets = ComponentResourceColumnSnippets.INSTANCE;
+        json.set("cellContent", JsCallback.of(snippets.cellContent()).toMarkerJson());
+        json.set("cellDidMount", JsCallback.of(snippets.cellDidMount(columnKey)).toMarkerJson());
+        json.set("cellWillUnmount", JsCallback.of(snippets.cellWillUnmount(columnKey)).toMarkerJson());
 
         return json;
     }

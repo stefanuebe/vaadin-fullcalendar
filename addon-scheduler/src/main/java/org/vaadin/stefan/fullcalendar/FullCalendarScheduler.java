@@ -30,6 +30,7 @@ import com.vaadin.flow.dom.Element;
 import com.vaadin.flow.shared.Registration;
 import org.vaadin.stefan.fullcalendar.dataprovider.EntryProvider;
 import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.BooleanNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.util.*;
@@ -147,9 +148,19 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
 
     @Override
     protected void onAttach(AttachEvent attachEvent) {
-        super.onAttach(attachEvent); // Step 1: restoreStateFromServer (registers beforeClientResponse)
+        // read before super.onAttach sets it, see FullCalendar.attachedBefore
+        boolean reattach = attachedBefore;
 
-        if (!attachEvent.isInitialAttach()) {
+        // Step 1: the option sync. A reattach also restores the view, the date and the remote entry sources.
+        super.onAttach(attachEvent);
+
+        // A flush scheduled in another UI is dropped by Flow when the component moves, so a write before the move
+        // would leave the guard set and block every later flush. A second registration finds nothing pending.
+        resourceFlushScheduled = false;
+
+        // not isInitialAttach(), see FullCalendar.attachedBefore. The new client element needs the resources and
+        // components too (#499).
+        if (reattach) {
             // Step 2: re-append components to calendar element (registered BEFORE Step 3 for FIFO order).
             // Components are appended directly to the calendar element (not the hidden container)
             // because FC's Calendar(el) wipes all light DOM children during init. Vaadin re-sends
@@ -183,7 +194,7 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
     @Override
     protected void onDetach(DetachEvent detachEvent) {
         if (!activeComponentColumns.isEmpty()) {
-            getElement().callJsFunction("returnAllComponentsToContainer");
+            callClient("returnAllComponentsToContainer");
         }
         super.onDetach(detachEvent);
     }
@@ -358,11 +369,16 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
      * reach the client.
      */
     private void bindResourceColumns(List<? extends AbstractResourceColumn<?>> columns) {
-        // validate no duplicate field keys
+        // validate unique field keys and no component group column
         Set<String> fieldKeys = new HashSet<>();
         for (AbstractResourceColumn<?> col : columns) {
             if (!fieldKeys.add(col.getField())) {
                 throw new IllegalArgumentException("Duplicate column field key: '" + col.getField() + "'");
+            }
+            // a group cell belongs to a group of resources, a component to one resource
+            if (col instanceof ComponentResourceColumn<?> && col.isGroup()) {
+                throw new IllegalArgumentException(
+                        "Component column '" + col.getField() + "' cannot be a group column");
             }
         }
 
@@ -438,12 +454,12 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
      * <p>
      * <b>Detach mid-request:</b> if the component is detached after a pending write
      * but before the callback fires, the {@code runWhenAttached} closure is held by
-     * the Vaadin node and re-invoked when the component reattaches, at which point
+     * the Vaadin node and re-invoked when the component reattaches in the same UI, at which point
      * {@link #onAttach(AttachEvent)} has already (re-)populated {@code pendingAdds}
      * with the current {@code resources} map. The flush then fires with the correct
-     * state. The guard is intentionally NOT reset on detach — that would cause a
-     * double-registration on reattach because {@code onAttach} also calls this
-     * method.
+     * state. {@code onAttach} resets the guard, because Flow drops the callback when
+     * the component moves to another UI. When the callback is kept, the flush can run
+     * twice, and the second one finds nothing pending.
      */
     protected void scheduleResourceFlush() {
         if (resourceFlushScheduled) {
@@ -475,14 +491,14 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
     protected void flushResourceOps() {
         flushOptions(); // the resources reach the client under the current options, the columns among them
         if (pendingRemoveAll) {
-            getElement().callJsFunction("removeAllResources");
+            callClient("removeAllResources");
         } else if (!pendingRemoves.isEmpty()) {
             // The client-side removeResources handler only reads array[i].id, but we
             // keep sending full resource.toJson() for wire-shape consistency with
             // addResources above.
             ArrayNode array = JsonFactory.createArray();
             pendingRemoves.values().forEach(r -> array.add(r.toJson()));
-            getElement().callJsFunction("removeResources", array);
+            callJsFunctionWithCallbacks("removeResources", array);
         }
         if (!pendingAdds.isEmpty()) {
             // pendingAdds is expected to contain only top-level resources; children
@@ -491,14 +507,11 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
             // onAttach replay filters to top-level before populating pendingAdds.
             ArrayNode array = JsonFactory.createArray();
             pendingAdds.values().forEach(r -> array.add(r.toJson()));
-            getElement().callJsFunction("addResources", array, pendingScrollToLast);
+            callJsFunctionWithCallbacks("addResources", array, BooleanNode.valueOf(pendingScrollToLast));
         }
         if (!pendingUpdates.isEmpty()) {
-            // The client-side updateResource takes a single resource JSON. Keep that shape
-            // to avoid a TS-side API addition; the loop still emits at most one JS call per
-            // pending update, batched together in the same request.
-            pendingUpdates.values().forEach(r ->
-                    getElement().callJsFunction("updateResource", r.toJson().toString()));
+            // one JS call per pending update, batched together in the same request
+            pendingUpdates.values().forEach(r -> callJsFunctionWithCallbacks("updateResource", r.toJson()));
         }
     }
 

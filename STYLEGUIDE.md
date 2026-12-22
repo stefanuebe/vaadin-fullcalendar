@@ -236,7 +236,14 @@ against the Vaadin MCP before rolling your own.
 - The client part is a light-DOM web component in TypeScript, loaded with
   `@JsModule`. FullCalendar packages are declared with `@NpmPackage`, and their
   version comes from the client version constant in `FullCalendar`, never a literal.
-- Server-defined JS callbacks are evaluated with `new Function()` on purpose.
+- A string `JsCallback` is compiled with `new Function()` on purpose, which needs
+  `unsafe-eval`. The add-on's own client code compiles no strings, so it runs under
+  a strict Content Security Policy. Snippet callbacks travel as parameters of a
+  call declared on `FullCalendarJs`, see ADR 0006. A client call of the calendar
+  classes that can run before the client has the initial options goes through
+  `callClient`, or `callJsFunctionWithCallbacks` when its JSON can hold a
+  callback. Both wait for the initial options. A call that only follows a client
+  event can stay a plain `callJsFunction`.
 - The add-on must stay Java-`Serializable`. Mark genuinely transient fields
   `transient` (see `SerializationTest`).
 
@@ -473,8 +480,9 @@ configuration.
   the term on another page stays where the reader needs it, such as `info.event`
   in a JavaScript callback or `fc-event` in a class name.
 - **What only the scheduler has goes to the Scheduler page.** A topic page has
-  no scheduler section. The Scheduler page explains the scheduler variants of
-  events, options and class names, and the topic page may link there.
+  no scheduler section and no links or notes about the scheduler, which are noise
+  to readers who don't use it. The Scheduler page explains the scheduler variants
+  of events, options and class names.
 
 ### Release notes and migration guides
 

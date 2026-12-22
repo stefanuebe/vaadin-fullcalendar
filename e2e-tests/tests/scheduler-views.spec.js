@@ -106,7 +106,7 @@ test.describe('Resource timeline view', () => {
             const original = el.updateResource.bind(el);
             window.__updateResourceCalls = [];
             el.updateResource = json => {
-                window.__updateResourceCalls.push(JSON.parse(json));
+                window.__updateResourceCalls.push(JSON.parse(JSON.stringify(json)));
                 return original(json);
             };
         });

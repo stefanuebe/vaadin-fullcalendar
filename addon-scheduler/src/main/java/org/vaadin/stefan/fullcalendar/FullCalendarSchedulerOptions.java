@@ -57,7 +57,8 @@ public class FullCalendarSchedulerOptions extends FullCalendarOptions {
      * <!-- OPTION DESCRIPTION PLACEHOLDER - DO NOT REMOVE. build-tools/SourcesJavadoc.java inserts it here. -->
      *
      * @param resourceColumns the columns, or null to remove the option
-     * @throws IllegalArgumentException when two columns have the same field
+     * @throws IllegalArgumentException when two columns have the same field, or a {@link ComponentResourceColumn} is a
+     *                                  group column
      * @throws IllegalStateException when a {@link ComponentResourceColumn} is bound to another calendar
      */
     public void setResourceColumns(List<? extends AbstractResourceColumn<?>> resourceColumns) {
