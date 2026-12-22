@@ -39,7 +39,9 @@ import java.util.*;
  * via {@code cellDidMount} / {@code cellWillUnmount} lifecycle hooks.
  * <p>
  * The column writes {@code cellContent}, {@code cellDidMount} and {@code cellWillUnmount} itself, so it has no
- * methods to set them. The other settings come from {@link AbstractResourceColumn}.
+ * methods to set them. The other settings come from {@link AbstractResourceColumn}. The column cannot be a group
+ * column, because each component belongs to one resource: setting the columns fails for a component column marked
+ * with {@code withGroup(true)}.
  * <p>
  * Example:
  * <pre>{@code

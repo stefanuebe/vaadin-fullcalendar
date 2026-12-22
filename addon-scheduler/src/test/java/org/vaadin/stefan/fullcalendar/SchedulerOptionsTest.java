@@ -91,6 +91,33 @@ class SchedulerOptionsTest extends BrowserlessTest {
     }
 
     @Test
+    void setResourceColumns_withComponentColumnAsGroupColumn_throwsAndKeepsTheColumnsSetBefore() {
+        FullCalendarScheduler calendar = new FullCalendarScheduler();
+        var column = new ComponentResourceColumn<Span>("status", resource -> new Span());
+        calendar.options().setResourceColumns(List.of(column));
+
+        var groupColumn = new ComponentResourceColumn<Span>("notes", resource -> new Span()).withGroup(true);
+        assertThrows(IllegalArgumentException.class, () -> calendar.options().setResourceColumns(
+                List.of(new ResourceColumn("title"), groupColumn)));
+
+        assertTrue(column.isBound());
+        assertFalse(groupColumn.isBound());
+        assertEquals(List.of(column), calendar.options().getResourceColumns());
+    }
+
+    @Test
+    void setResourceColumns_withGroupedResourceColumnNextToComponentColumn_isAccepted() {
+        FullCalendarScheduler calendar = new FullCalendarScheduler();
+        var groupColumn = new ResourceColumn("department").withGroup(true);
+        var column = new ComponentResourceColumn<Span>("status", resource -> new Span());
+
+        calendar.options().setResourceColumns(List.of(groupColumn, column));
+
+        assertTrue(column.isBound());
+        assertEquals(List.of(groupColumn, column), calendar.options().getResourceColumns());
+    }
+
+    @Test
     void rawResourceColumns_areSentAsTheyAre() {
         FullCalendarScheduler calendar = new FullCalendarScheduler();
         ArrayNode raw = JsonFactory.createArray();

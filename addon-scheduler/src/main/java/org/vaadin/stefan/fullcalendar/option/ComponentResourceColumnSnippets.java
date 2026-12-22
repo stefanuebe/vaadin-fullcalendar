@@ -38,9 +38,10 @@ interface ComponentResourceColumnSnippets extends JsSnippets {
     /**
      * Moves the component into the cell cushion, the content area inside the cell frame, so it sits in place of the
      * cell text. The component may be a direct child of the calendar element or parked in the hidden container, so
-     * the whole calendar element is searched.
+     * the whole calendar element is searched. A cell of a resource group has no resource and gets no component.
      */
     @JsExpression("return function(info) {"
+            + " if (!info.resource) return;"
             + " var calendarEl = info.el.closest('vaadin-full-calendar-scheduler');"
             + " if (!calendarEl) return;"
             + " var resourceId = CSS.escape(info.resource.id);"
