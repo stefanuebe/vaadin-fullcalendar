@@ -139,17 +139,54 @@ export class FullCalendarScheduler extends FullCalendar {
 
     // ---- Component Resource Column support ----
 
-    returnComponentToContainer(resourceId: string, columnKey: string) {
-        const container = this.querySelector('[data-fc-component-container]');
-        if (!container) return;
-        const escapedId = CSS.escape(resourceId);
-        const component = this.querySelector(
-            `[data-rc-resource-id="${escapedId}"][data-rc-column-key="${columnKey}"]`
-        );
-        if (component) {
-            (component as HTMLElement).style.display = 'none';
-            container.appendChild(component);
+    /**
+     * Removes the elements of destroyed resource column components. Flow does not remove them itself, because they
+     * were moved into a cell or the component container and are no longer direct children of this element. See
+     * ComponentResourceAreaColumn. The new components that replace them are then mounted, see mountComponents.
+     */
+    removeComponents(instanceIds: string[]) {
+        for (const id of instanceIds) {
+            this.querySelector(`[data-rc-instance="${CSS.escape(id)}"]`)?.remove();
         }
+        this.mountComponents();
+    }
+
+    setOption(key: string, value: any) {
+        super.setOption(key, value);
+        if (key === 'resourceAreaColumns') {
+            this.mountComponents();
+        }
+    }
+
+    /**
+     * Moves each resource column component into the cell of its resource and column, unless it is already there.
+     * cellDidMount does this for a new cell. FullCalendar keeps the cells of a row by position when the columns
+     * change or the resources are rendered again, so their cellDidMount does not run for a new component, and a
+     * kept cell may now belong to another column.
+     */
+    private mountComponents() {
+        const columns: { field?: string, group?: boolean }[] = this.calendar.getOption('resourceAreaColumns') ?? [];
+        // group columns have their own cells, the resource cells of a row follow the other columns in their order
+        columns.filter(column => !column.group).forEach((column, index) => {
+            if (!column.field) {
+                return;
+            }
+
+            const components = this.querySelectorAll<HTMLElement>(
+                `[data-rc-column-key="${CSS.escape(column.field)}"]`);
+            for (const component of components) {
+                // FC-UPDATE: relies on the row of resource cells FullCalendar renders, each with the resource id.
+                // Check that the new library version still renders them so.
+                const row = this.querySelector(
+                    `.fc-datagrid-cell.fc-resource[data-resource-id="${CSS.escape(component.dataset.rcResourceId!)}"]`
+                )?.parentElement;
+                const cell = row?.querySelectorAll<HTMLElement>(':scope > .fc-datagrid-cell.fc-resource')[index];
+                if (cell && !cell.contains(component)) {
+                    (cell.querySelector('.fc-datagrid-cell-cushion') ?? cell).appendChild(component);
+                    component.style.display = '';
+                }
+            }
+        });
     }
 
     returnAllComponentsToContainer() {
