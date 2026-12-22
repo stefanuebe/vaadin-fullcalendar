@@ -359,11 +359,16 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
      * reach the client.
      */
     private void bindResourceColumns(List<? extends AbstractResourceColumn<?>> columns) {
-        // validate no duplicate field keys
+        // validate unique field keys and no component group column
         Set<String> fieldKeys = new HashSet<>();
         for (AbstractResourceColumn<?> col : columns) {
             if (!fieldKeys.add(col.getField())) {
                 throw new IllegalArgumentException("Duplicate column field key: '" + col.getField() + "'");
+            }
+            // a group cell belongs to a group of resources, a component to one resource
+            if (col instanceof ComponentResourceColumn<?> && col.isGroup()) {
+                throw new IllegalArgumentException(
+                        "Component column '" + col.getField() + "' cannot be a group column");
             }
         }
 

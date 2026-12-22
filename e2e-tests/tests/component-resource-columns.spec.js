@@ -226,6 +226,28 @@ base.describe('Component Resource Columns', () => {
         }
     });
 
+    base.describe('Group cells', () => {
+        base('cellDidMount ignores a cell without a resource', async ({ page }) => {
+            // FullCalendar calls the hook without a resource for cells of group columns. The server rejects a component
+            // group column, but withGroup(true) after setting the columns still reaches the client.
+            const result = await page.evaluate(() => {
+                const calendarEl = document.querySelector('vaadin-full-calendar-scheduler');
+                const column = calendarEl.calendar.getOption('resourceColumns').find(c => c.field === 'notes');
+                const groupCell = document.createElement('div');
+                calendarEl.appendChild(groupCell);
+                try {
+                    column.cellDidMount({ el: groupCell });
+                    return { error: null, children: groupCell.childElementCount };
+                } catch (e) {
+                    return { error: e.message, children: groupCell.childElementCount };
+                } finally {
+                    groupCell.remove();
+                }
+            });
+            expect(result).toEqual({ error: null, children: 0 });
+        });
+    });
+
     base.describe('Detach / Reattach', () => {
         base('component state preserved after detach/reattach', async ({ page }) => {
             // Set value
