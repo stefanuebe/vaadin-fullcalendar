@@ -59,6 +59,9 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
     private final List<ComponentResourceColumn<?>> activeComponentColumns = new ArrayList<>();
     private Element hiddenContainer;
 
+    /** True once the scheduler was attached. Every later attach sends the resources and column components again. */
+    private boolean attachedBefore;
+
     // --- Batched resource-write pending state (see #231) ---
     // Pending resource ops accumulated within the current server request. All writes
     // (addResources / removeResources / updateResource / removeAllResources) mutate only
@@ -148,9 +151,19 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
 
     @Override
     protected void onAttach(AttachEvent attachEvent) {
-        super.onAttach(attachEvent); // Step 1: restoreStateFromServer (registers beforeClientResponse)
+        // Step 1: the option sync, plus restoreStateFromServer when Flow reports no initial attach
+        super.onAttach(attachEvent);
 
-        if (!attachEvent.isInitialAttach()) {
+        // A flush scheduled in another UI is dropped by Flow when the component moves, so a write before the move
+        // would leave the guard set and block every later flush. A second registration finds nothing pending.
+        resourceFlushScheduled = false;
+
+        // The check is not isInitialAttach(), because Flow also reports the move of a view kept with @PreserveOnRefresh
+        // to a new UI and a client resync as initial attach. The new client element needs the resources and components
+        // too (#499).
+        boolean reattach = attachedBefore;
+        attachedBefore = true;
+        if (reattach) {
             // Step 2: re-append components to calendar element (registered BEFORE Step 3 for FIFO order).
             // Components are appended directly to the calendar element (not the hidden container)
             // because FC's Calendar(el) wipes all light DOM children during init. Vaadin re-sends
@@ -444,12 +457,12 @@ public class FullCalendarScheduler extends FullCalendar implements Scheduler {
      * <p>
      * <b>Detach mid-request:</b> if the component is detached after a pending write
      * but before the callback fires, the {@code runWhenAttached} closure is held by
-     * the Vaadin node and re-invoked when the component reattaches, at which point
+     * the Vaadin node and re-invoked when the component reattaches in the same UI, at which point
      * {@link #onAttach(AttachEvent)} has already (re-)populated {@code pendingAdds}
      * with the current {@code resources} map. The flush then fires with the correct
-     * state. The guard is intentionally NOT reset on detach — that would cause a
-     * double-registration on reattach because {@code onAttach} also calls this
-     * method.
+     * state. {@code onAttach} resets the guard, because Flow drops the callback when
+     * the component moves to another UI. When the callback is kept, the flush can run
+     * twice, and the second one finds nothing pending.
      */
     protected void scheduleResourceFlush() {
         if (resourceFlushScheduled) {
