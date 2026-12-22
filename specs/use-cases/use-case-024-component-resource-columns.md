@@ -239,11 +239,13 @@ The existing `onAttach()` pattern in `FullCalendarScheduler` restores resources 
 - The server-side `Map<String, T>` is **preserved** — component instances and their state survive detach
 - The hidden container `Element` object is held as a server-side field and survives detach
 
-**On reattach (`onAttach` with `!isInitialAttach()`):**
+**On reattach (every `onAttach` after the first):**
+
+The check is not `isInitialAttach()`. Flow also reports the move of a view kept with `@PreserveOnRefresh` to a new UI and a client resync as initial attach, and the new client element needs the resources and components too (#499).
 
 Executed as three sequential `beforeClientResponse` steps. All three use the synchronous `runWhenAttached` → `beforeClientResponse` pattern, registered in this exact order within the `onAttach()` method body to guarantee FIFO execution:
 
-1. **Step 1** (`super.onAttach()` → `restoreStateFromServer`): Restores the `resourceColumns` option with the auto-generated JS callbacks (`cellDidMount`/`cellWillUnmount`/`cellContent`)
+1. **Step 1** (`super.onAttach()`): The option sync brings the `resourceColumns` option with the auto-generated JS callbacks (`cellDidMount`/`cellWillUnmount`/`cellContent`). A new client element gets them from the element property `initialOptions`. When Flow does not report the attach as initial, `restoreStateFromServer` also restores the current view and date.
 2. **Step 2** (component re-append, registered in `FullCalendarScheduler.onAttach()` BEFORE Step 3): Re-append all component elements to the calendar element. The hidden container `Element` is a server-side child of the calendar element and comes back with it; the client re-creates it if FullCalendar wiped it (`ensureComponentContainer`).
 3. **Step 3** (`FullCalendarScheduler.onAttach()` → `addResources`, registered AFTER Step 2): Re-adds resources to FullCalendar → FullCalendar renders resource rows → `cellDidMount` fires → components are moved into their cells
 
@@ -256,7 +258,7 @@ Timeline:
   attach    → components created, appended to the calendar element, injected into cells
   onDetach  → JS returns all teleported components to hidden container
   detach    → DOM removed, components still in server-side map
-  reattach  → Step 1: restore options, Step 2: re-append components, Step 3: addResources → cellDidMount
+  reattach  → Step 1: option sync, Step 2: re-append components, Step 3: addResources → cellDidMount
 ```
 
 ### Client-Side Implementation (full-calendar-scheduler.ts)
