@@ -17,11 +17,13 @@
 package org.vaadin.stefan.fullcalendar.option;
 
 import org.vaadin.stefan.fullcalendar.FullCalendarScheduler;
+import org.vaadin.stefan.fullcalendar.JsonFactory;
 import org.vaadin.stefan.fullcalendar.Resource;
 import org.vaadin.stefan.fullcalendar.FullCalendarSchedulerOptions;
 import com.vaadin.flow.component.Component;
 import com.vaadin.flow.function.SerializableFunction;
 import lombok.NonNull;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.Serializable;
@@ -61,6 +63,9 @@ import java.util.*;
  * @see FullCalendarSchedulerOptions#setResourceColumns(java.util.List)
  */
 public class ComponentResourceColumn<T extends Component> extends AbstractResourceColumn<ComponentResourceColumn<T>> {
+
+    /** Holds a unique id per component instance, so the client can remove exactly that element. */
+    private static final String INSTANCE_ATTRIBUTE = "data-rc-instance";
 
     private final SerializableFunction<Resource, T> componentFactory;
     private final Map<String, T> components = new LinkedHashMap<>();
@@ -197,6 +202,8 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
 
         component.getElement().setAttribute("data-rc-resource-id", id);
         component.getElement().setAttribute("data-rc-column-key", getField());
+        // identifies this instance on the client, see removeComponents
+        component.getElement().setAttribute(INSTANCE_ATTRIBUTE, UUID.randomUUID().toString());
         component.getElement().getStyle().set("display", "none");
 
         if (boundCalendar != null) {
@@ -214,15 +221,35 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
         Objects.requireNonNull(resource);
         T component = components.remove(resource.getId());
         if (component != null) {
-            component.getElement().removeFromParent();
+            removeComponents(List.of(component));
         }
     }
 
     private void destroyAllComponents() {
-        for (T component : components.values()) {
+        removeComponents(components.values());
+        components.clear();
+    }
+
+    /**
+     * Removes the components on the server and in the browser. Flow alone cannot remove them in the browser, because
+     * cellDidMount and cellWillUnmount moved them into a cell or the hidden container, so they are no longer direct
+     * children of the calendar element, where Flow expects them. A component left in a cell or the container would be
+     * mounted again for a resource re-added with the same id. The client finds each element by its instance attribute,
+     * so a new component of the same resource and column is kept.
+     */
+    private void removeComponents(Collection<T> removed) {
+        if (removed.isEmpty()) {
+            return;
+        }
+
+        ArrayNode instanceIds = JsonFactory.createArray();
+        for (T component : removed) {
+            instanceIds.add(component.getElement().getAttribute(INSTANCE_ATTRIBUTE));
             component.getElement().removeFromParent();
         }
-        components.clear();
+        if (boundCalendar != null) {
+            boundCalendar.getElement().callJsFunction("removeComponents", instanceIds);
+        }
     }
 
     /**
@@ -259,11 +286,7 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
             return;
         }
 
-        // Step 1: client-side return to container
-        boundCalendar.getElement().callJsFunction("returnComponentToContainer",
-                resource.getId(), getField());
-
-        // Step 2: server-side destroy + re-create in beforeClientResponse
+        // The client moves the new component into its cell, see removeComponents in the client
         boundCalendar.getElement().getNode().runWhenAttached(ui ->
                 ui.beforeClientResponse(boundCalendar, ctx -> {
                     destroyComponent(resource);
@@ -286,10 +309,7 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
             return;
         }
 
-        // Step 1: client-side return all to container
-        boundCalendar.getElement().callJsFunction("returnAllComponentsToContainer");
-
-        // Step 2: server-side destroy all + re-create in beforeClientResponse
+        // The client moves each new component into its cell, see removeComponents in the client
         boundCalendar.getElement().getNode().runWhenAttached(ui ->
                 ui.beforeClientResponse(boundCalendar, ctx -> {
                     // Snapshot resource IDs before clearing
@@ -309,7 +329,6 @@ public class ComponentResourceColumn<T extends Component> extends AbstractResour
                         });
                     }
 
-                    // Step 3: trigger FC re-render
                     boundCalendar.getElement().callJsFunction("rerenderResources");
 
                     if (firstFailure[0] != null) {

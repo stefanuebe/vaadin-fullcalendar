@@ -28,7 +28,10 @@ import java.util.List;
  *   <li>DatePicker and TextField render in resource cells</li>
  *   <li>Components are interactive</li>
  *   <li>Components survive view changes</li>
- *   <li>Add/remove resource creates/destroys components</li>
+ *   <li>Add/remove resource creates/destroys components, also in the browser DOM (remove all, and a resource
+ *   removed and re-added with the same id in one request)</li>
+ *   <li>Refresh, refresh all and setting the columns again show the new components in the cells</li>
+ *   <li>Swapped component columns and a group column declared last show each component under its own header</li>
  *   <li>Detach/reattach preserves component state</li>
  * </ul>
  * <p>
@@ -123,6 +126,56 @@ public class ComponentResourceColumnsTestView extends VerticalLayout {
         });
         removeResourceBtn.setId("btn-remove-resource");
 
+        // removes Bob and adds a new resource with the same id in the same round trip
+        Button replaceResourceBtn = new Button("Replace Bob", e -> {
+            calendar.getResourceById("res-b").ifPresent(calendar::removeResource);
+            calendar.addResource(new Resource("res-b", "Bob 2", "#e53935"));
+        });
+        replaceResourceBtn.setId("btn-replace-resource");
+
+        // as above, but an earlier resource change in the same request has already scheduled the resource update
+        Button addThenReplaceBtn = new Button("Add Charlie, Replace Bob", e -> {
+            calendar.addResource(new Resource("res-new", "Charlie", "#4caf50"));
+            calendar.getResourceById("res-b").ifPresent(calendar::removeResource);
+            calendar.addResource(new Resource("res-b", "Bob 2", "#e53935"));
+        });
+        addThenReplaceBtn.setId("btn-add-then-replace-resource");
+
+        Button removeAllBtn = new Button("Remove All", e -> calendar.removeAllResources());
+        removeAllBtn.setId("btn-remove-all-resources");
+
+        Button refreshBobBtn = new Button("Refresh Bob", e ->
+                calendar.getResourceById("res-b").ifPresent(notesColumn::refresh));
+        refreshBobBtn.setId("btn-refresh-resource");
+
+        // sets the same columns again, which destroys and re-creates all components
+        Button resetColumnsBtn = new Button("Set Columns Again", e ->
+                calendar.options().setResourceColumns(List.of(
+                        new ResourceColumn("title", "Name").withWidth(150),
+                        dateColumn.withWidth(160),
+                        notesColumn.withWidth(150))));
+        resetColumnsBtn.setId("btn-reset-columns");
+
+        // swaps the two component columns
+        Button swapColumnsBtn = new Button("Swap Component Columns", e ->
+                calendar.options().setResourceColumns(List.of(
+                        new ResourceColumn("title", "Name").withWidth(150),
+                        notesColumn.withWidth(150),
+                        dateColumn.withWidth(160))));
+        swapColumnsBtn.setId("btn-swap-columns");
+
+        // adds a group column after the component columns. FullCalendar renders it first.
+        Button groupColumnBtn = new Button("Add Group Column", e ->
+                calendar.options().setResourceColumns(List.of(
+                        new ResourceColumn("title", "Name").withWidth(150),
+                        dateColumn.withWidth(160),
+                        notesColumn.withWidth(150),
+                        new ResourceColumn("dept", "Dept").withGroup(true))));
+        groupColumnBtn.setId("btn-group-column");
+
+        Button refreshAllBtn = new Button("Refresh All", e -> notesColumn.refreshAll());
+        refreshAllBtn.setId("btn-refresh-all");
+
         Button detachBtn = new Button("Detach Calendar", e -> {
             remove(calendar);
         });
@@ -146,6 +199,7 @@ public class ComponentResourceColumnsTestView extends VerticalLayout {
         });
         readStateBtn.setId("btn-read-state");
 
-        add(new HorizontalLayout(addResourceBtn, removeResourceBtn, detachBtn, reattachBtn, readStateBtn));
+        add(new HorizontalLayout(addResourceBtn, removeResourceBtn, replaceResourceBtn, addThenReplaceBtn, removeAllBtn,
+                refreshBobBtn, refreshAllBtn, resetColumnsBtn, swapColumnsBtn, groupColumnBtn, detachBtn, reattachBtn, readStateBtn));
     }
 }
