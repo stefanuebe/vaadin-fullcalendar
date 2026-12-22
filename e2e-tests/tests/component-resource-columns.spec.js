@@ -140,7 +140,7 @@ base.describe('Component Resource Columns', () => {
             await waitForVaadin(page);
 
             // includes the components of the child resource
-            await expect(page.locator('[data-rc-instance]')).toHaveCount(0);
+            await expect(page.locator('[data-rc-resource-id]')).toHaveCount(0);
         });
 
         base('refreshing a resource replaces its component', async ({ page }) => {
