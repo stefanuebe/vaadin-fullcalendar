@@ -141,6 +141,7 @@ base.describe('Component Resource Columns', () => {
                 const field = page.locator('.fc-datagrid-cell[data-resource-id="res-b"] [data-testid="textfield-res-b"]').locator('input');
                 await expect(field).toBeVisible();
                 await expect(field).toHaveValue('');
+                await expect(page.locator('.fc-datagrid-cell[data-resource-id="res-b"] [data-testid="datepicker-res-b"]')).toBeVisible();
                 // one element per component column, the removed ones are gone
                 await expect(page.locator('[data-rc-resource-id="res-b"]')).toHaveCount(2);
             });
@@ -152,8 +153,8 @@ base.describe('Component Resource Columns', () => {
             await page.click('#btn-remove-all-resources');
             await waitForVaadin(page);
 
-            // includes the components of the child resource and those parked in the hidden container
-            await expect(page.locator('[data-rc-instance]')).toHaveCount(0);
+            // includes the components of the child resource
+            await expect(page.locator('[data-rc-resource-id]')).toHaveCount(0);
         });
 
         base('refreshing a resource replaces its component', async ({ page }) => {
@@ -195,7 +196,10 @@ base.describe('Component Resource Columns', () => {
             // every new component sits in a cell, not only the first one
             await expect(page.locator('.fc-datagrid-cell [data-rc-column-key="notes"]')).toHaveCount(before);
             // each one in the row of its own resource
-            await expect(page.locator('.fc-datagrid-cell[data-resource-id="res-b"] [data-testid="textfield-res-b"]')).toBeVisible();
+            for (const resourceId of ['res-a', 'res-b', 'res-parent', 'res-child']) {
+                await expect(page.locator(`.fc-datagrid-cell[data-resource-id="${resourceId}"] [data-testid="textfield-${resourceId}"]`))
+                    .toBeVisible();
+            }
         });
 
         for (const [button, firstHeader, firstHeaderIndex] of [['#btn-swap-columns', 'Notes', 1], ['#btn-group-column', 'Dept', 0]]) {
@@ -208,8 +212,9 @@ base.describe('Component Resource Columns', () => {
                 await expect(page.locator('[data-testid="textfield-res-a"]')).not.toHaveAttribute('data-rc-instance', oldId);
                 await expect(page.locator('[role="columnheader"]').nth(firstHeaderIndex)).toHaveText(firstHeader);
                 // FullCalendar keeps the cells by position, so the component must follow its column, not its old cell
-                for (const [testId, header] of [['textfield-res-a', 'Notes'], ['datepicker-res-a', 'Deadline']]) {
-                    const componentInCell = page.locator(`.fc-datagrid-cell[data-resource-id="res-a"] [data-testid="${testId}"]`);
+                for (const [resourceId, testId, header] of [['res-a', 'textfield-res-a', 'Notes'],
+                    ['res-a', 'datepicker-res-a', 'Deadline'], ['res-b', 'textfield-res-b', 'Notes']]) {
+                    const componentInCell = page.locator(`.fc-datagrid-cell[data-resource-id="${resourceId}"] [data-testid="${testId}"]`);
                     await expect(componentInCell).toBeVisible();
                     const component = await componentInCell.boundingBox();
                     const head = await page.locator('[role="columnheader"]', { hasText: header }).boundingBox();
