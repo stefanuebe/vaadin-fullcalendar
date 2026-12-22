@@ -96,8 +96,7 @@ export class FullCalendarScheduler extends FullCalendar {
         });
     }
 
-    updateResource(jsonStr: string) {
-        const data = JSON.parse(jsonStr);
+    updateResource(data: any) {
         const resource = this.calendar.getResourceById(data.id);
         if (resource) {
             // one render for all changes instead of one per setProp / setExtendedProp
@@ -173,7 +172,8 @@ export class FullCalendarScheduler extends FullCalendar {
     }
 
     rerenderResources() {
-        this.calendar.render();
+        // before the calendar exists, there is nothing to render again. It waits for initWithFunctions, see full-calendar.ts
+        this.createdCalendar()?.render();
     }
 }
 

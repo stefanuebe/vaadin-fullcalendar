@@ -9,13 +9,13 @@ import com.vaadin.flow.js.JsExpression;
 import com.vaadin.flow.js.JsSnippets;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.POJONode;
 
 import java.lang.reflect.Field;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
-import java.time.DayOfWeek;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -294,9 +294,6 @@ class JsCallbackTest {
 
         @JsExpression("return function(e) { };")
         JsFunction click();
-
-        @JsExpression("return function(arg) { return [$0, $1, $2, $3]; };")
-        JsFunction values(int number, boolean flag, Character character, DayOfWeek day);
     }
 
     @JsDefinition
@@ -356,33 +353,25 @@ class JsCallbackTest {
     }
 
     @Test
-    void ofSnippet_marker_hasTheFunctionIdAndTheCaptures() {
-        JsCallback callback = JsCallback.of(SNIPPETS.titleLengthClass("len-"));
+    void ofSnippet_marker_holdsTheFunction() {
+        JsFunction function = SNIPPETS.titleLengthClass("len-");
+        JsCallback callback = JsCallback.of(function);
 
-        JsonNode snippet = callback.toMarkerJson().get("__jsSnippet");
-        assertEquals(SNIPPETS.titleLengthClass("len-").getDeclaredCall().getFunctionId(), snippet.get("id").asString());
-        assertEquals("[\"len-\"]", snippet.get("captures").toString());
+        assertSame(function, ((POJONode) callback.toMarkerJson().get("__jsSnippet")).getPojo());
         assertTrue(callback.isSnippet());
         assertNull(callback.getJsFunction());
     }
 
     @Test
-    void ofSnippet_plainCaptures_areSentAsJsonValues() {
-        JsonNode captures = JsCallback.of(SNIPPETS.values(3, true, 'x', DayOfWeek.MONDAY))
-                .toMarkerJson().get("__jsSnippet").get("captures");
-        assertEquals("[3,true,\"x\",\"MONDAY\"]", captures.toString());
+    void ofSnippet_parametersOfAnyType_areAccepted() {
+        JsFunction function = JsSnippets.of(ListSnippets.class).withList(List.of("a"));
+        assertSame(function, ((POJONode) JsCallback.of(function).toMarkerJson().get("__jsSnippet")).getPojo());
     }
 
     @Test
-    void ofSnippet_otherCapture_throws() {
-        ListSnippets snippets = JsSnippets.of(ListSnippets.class);
-        assertThrows(IllegalArgumentException.class, () -> JsCallback.of(snippets.withList(List.of("a"))));
-    }
-
-    @Test
-    void ofSnippet_stringFunction_throws() {
-        assertThrows(IllegalArgumentException.class,
-                () -> JsCallback.of(JsFunction.of("return 1;")));
+    void ofSnippet_functionOfAString_isAccepted() {
+        JsFunction function = JsFunction.of("return 1;");
+        assertSame(function, ((POJONode) JsCallback.of(function).toMarkerJson().get("__jsSnippet")).getPojo());
     }
 
     @Test

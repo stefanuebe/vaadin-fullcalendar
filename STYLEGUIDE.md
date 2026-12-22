@@ -238,8 +238,12 @@ against the Vaadin MCP before rolling your own.
   version comes from the client version constant in `FullCalendar`, never a literal.
 - A string `JsCallback` is compiled with `new Function()` on purpose, which needs
   `unsafe-eval`. The add-on's own client code compiles no strings, so it runs under
-  a strict Content Security Policy. Snippet callbacks come from Flow's snippet
-  registry, see ADR 0005.
+  a strict Content Security Policy. Snippet callbacks travel as parameters of a
+  call declared on `FullCalendarJs`, see ADR 0006. A client call of the calendar
+  classes that can run before the client has the initial options goes through
+  `callClient`, or `callJsFunctionWithCallbacks` when its JSON can hold a
+  callback. Both wait for the initial options. A call that only follows a client
+  event can stay a plain `callJsFunction`.
 - The add-on must stay Java-`Serializable`. Mark genuinely transient fields
   `transient` (see `SerializationTest`).
 

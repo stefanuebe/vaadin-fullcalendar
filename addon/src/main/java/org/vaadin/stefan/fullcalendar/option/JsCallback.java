@@ -22,12 +22,11 @@ import org.vaadin.stefan.fullcalendar.FullCalendarOptions;
 import org.vaadin.stefan.fullcalendar.FullCalendarViewOptions;
 import tools.jackson.databind.JsonNode;
 import com.vaadin.flow.dom.JsFunction;
-import com.vaadin.flow.js.JsCall;
 import com.vaadin.flow.js.JsDefinition;
 import com.vaadin.flow.js.JsExpression;
 import com.vaadin.flow.js.JsSnippets;
-import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.node.POJONode;
 
 import java.lang.reflect.Method;
 import java.util.Objects;
@@ -98,18 +97,14 @@ public final class JsCallback implements ClassNameValue, ContentValue, CssSelect
 
     /** The function string, for the string form. */
     private final String jsFunction;
-    /** The function id in the bundle, for a snippet. */
-    private final String snippetId;
-    /** The values the snippet method was called with, for a snippet. */
-    private final ArrayNode captures;
+    /** The snippet, a function of a JsSnippets interface. */
+    private final JsFunction snippet;
     /** The interface of {@link #of(Class)}, until {@link #forProperty(String)} picks the method. */
     private final Class<? extends JsSnippets> definitionType;
 
-    private JsCallback(String jsFunction, String snippetId, ArrayNode captures,
-                       Class<? extends JsSnippets> definitionType) {
+    private JsCallback(String jsFunction, JsFunction snippet, Class<? extends JsSnippets> definitionType) {
         this.jsFunction = jsFunction;
-        this.snippetId = snippetId;
-        this.captures = captures;
+        this.snippet = snippet;
         this.definitionType = definitionType;
     }
 
@@ -127,7 +122,7 @@ public final class JsCallback implements ClassNameValue, ContentValue, CssSelect
      * @return a new JsCallback, or {@code null} if the input is {@code null} or blank
      */
     public static JsCallback of(String jsFunction) {
-        return jsFunction == null || jsFunction.isBlank() ? null : new JsCallback(jsFunction.strip(), null, null, null);
+        return jsFunction == null || jsFunction.isBlank() ? null : new JsCallback(jsFunction.strip(), null, null);
     }
 
     /**
@@ -153,50 +148,22 @@ public final class JsCallback implements ClassNameValue, ContentValue, CssSelect
      * @return a new JsCallback, or {@code null} if the input is {@code null}
      */
     public static JsCallback of(Class<? extends JsSnippets> definitionType) {
-        return definitionType == null ? null : new JsCallback(null, null, null, definitionType);
+        return definitionType == null ? null : new JsCallback(null, null, definitionType);
     }
 
     /**
      * Creates a JsCallback from a snippet, a {@link JsFunction} that a method of a {@link JsSnippets} interface
-     * returned. See the class documentation for how it is declared.
+     * returned. See the class documentation for how it is declared. The values the method was called with can be of
+     * any type Vaadin can send to the browser.
+     * <p>
+     * A function of {@link JsFunction#of(String)} works too. The browser compiles it from its string, as it does for
+     * {@link #of(String)}, so a strict Content Security Policy refuses it.
      *
      * @param snippet the snippet
      * @return a new JsCallback, or {@code null} if the input is {@code null}
-     * @throws IllegalArgumentException when the function was not declared by a {@link JsSnippets} interface, or one
-     *                                  of the values it was called with is not a string, number, boolean, character,
-     *                                  enum or null
      */
     public static JsCallback of(JsFunction snippet) {
-        if (snippet == null) {
-            return null;
-        }
-
-        JsCall call = snippet.getDeclaredCall();
-        if (call == null) {
-            throw new IllegalArgumentException("The function is not declared by a JsSnippets interface. "
-                    + "Use JsCallback.of(String) for a function string.");
-        }
-
-        ArrayNode captures = JsonFactory.createArray();
-        for (Object value : call.flattenArguments()) {
-            captures.add(toCapture(value));
-        }
-        return new JsCallback(null, call.getFunctionId(), captures, null);
-    }
-
-    private static JsonNode toCapture(Object value) {
-        return switch (value) {
-            case null -> JsonFactory.createNull();
-            case String s -> JsonFactory.create(s);
-            case Character c -> JsonFactory.create(c.toString());
-            case Enum<?> e -> JsonFactory.create(e.name());
-            case Boolean b -> JsonFactory.create(b);
-            case Integer i -> JsonFactory.create(i);
-            case Long l -> JsonFactory.create(l);
-            case Number n -> JsonFactory.create(n.doubleValue());
-            default -> throw new IllegalArgumentException("A snippet of a JsCallback takes strings, numbers, "
-                    + "booleans, characters, enums and null as parameters, not " + value.getClass().getName());
-        };
+        return snippet == null ? null : new JsCallback(null, snippet, null);
     }
 
     /**
@@ -274,10 +241,8 @@ public final class JsCallback implements ClassNameValue, ContentValue, CssSelect
      */
     public static JsCallback fromMarkerJson(JsonNode marker) {
         Objects.requireNonNull(marker);
-        JsonNode snippet = marker.get(SNIPPET_MARKER_KEY);
-        if (snippet != null && snippet.path("id").isString() && snippet.path("captures").isArray()) {
-            return new JsCallback(null, snippet.get("id").asString(), (ArrayNode) snippet.get("captures").deepCopy(),
-                    null);
+        if (marker.get(SNIPPET_MARKER_KEY) instanceof POJONode pojo && pojo.getPojo() instanceof JsFunction function) {
+            return new JsCallback(null, function, null);
         }
 
         JsonNode function = marker.get(MARKER_KEY);
@@ -297,7 +262,7 @@ public final class JsCallback implements ClassNameValue, ContentValue, CssSelect
     }
 
     /**
-     * Returns whether this callback is a snippet, whose JavaScript is in the frontend bundle.
+     * Returns whether this callback is a snippet, created with {@link #of(Class)} or {@link #of(JsFunction)}.
      *
      * @return true for a snippet
      */
@@ -307,8 +272,10 @@ public final class JsCallback implements ClassNameValue, ContentValue, CssSelect
 
     /**
      * Produces the JSON marker object that the client recognises as a JsCallback.
-     * The marker has the form {@code {"__jsCallback": "function..."}} for a string and
-     * {@code {"__jsSnippet": {"id": "...", "captures": [...]}}} for a snippet.
+     * The marker has the form {@code {"__jsCallback": "function..."}} for a string. For a snippet it is
+     * {@code {"__jsSnippet": <the JsFunction>}}, where the JsFunction is a {@link POJONode}. That marker cannot be
+     * sent to the client as it is: the add-on takes the function out before sending and sends it as a parameter of
+     * the call, so Vaadin resolves it.
      *
      * @return ObjectNode marker
      * @throws IllegalStateException for a callback of {@link #of(Class)} that was not set for a property
@@ -317,10 +284,8 @@ public final class JsCallback implements ClassNameValue, ContentValue, CssSelect
         ObjectNode marker = JsonFactory.createObject();
         if (jsFunction != null) {
             marker.put(MARKER_KEY, jsFunction);
-        } else if (snippetId != null) {
-            ObjectNode snippet = marker.putObject(SNIPPET_MARKER_KEY);
-            snippet.put("id", snippetId);
-            snippet.set("captures", captures.deepCopy());
+        } else if (snippet != null) {
+            marker.putPOJO(SNIPPET_MARKER_KEY, snippet);
         } else {
             throw new IllegalStateException("JsCallback.of(" + definitionType.getName() + ".class) is only "
                     + "supported where the callback is set for a property. Use JsCallback.of(JsFunction) here.");
@@ -333,8 +298,8 @@ public final class JsCallback implements ClassNameValue, ContentValue, CssSelect
         if (jsFunction != null) {
             return "JsCallback{" + jsFunction + '}';
         }
-        return snippetId != null
-                ? "JsCallback{snippet " + snippetId + captures + '}'
+        return snippet != null
+                ? "JsCallback{snippet " + snippet + '}'
                 : "JsCallback{" + definitionType.getName() + '}';
     }
 
@@ -343,12 +308,12 @@ public final class JsCallback implements ClassNameValue, ContentValue, CssSelect
         if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         JsCallback that = (JsCallback) o;
-        return Objects.equals(jsFunction, that.jsFunction) && Objects.equals(snippetId, that.snippetId)
-                && Objects.equals(captures, that.captures) && Objects.equals(definitionType, that.definitionType);
+        return Objects.equals(jsFunction, that.jsFunction) && Objects.equals(snippet, that.snippet)
+                && Objects.equals(definitionType, that.definitionType);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(jsFunction, snippetId, captures, definitionType);
+        return Objects.hash(jsFunction, snippet, definitionType);
     }
 }
